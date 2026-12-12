@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "gatekit",
+    "stack": "pure_python",
+    "version_file": "pyproject.toml",
+    "version_field": "project.version",
+    "tag_prefix": "v"
+  },
+  "domains": {
+    "docs_only": ["README.md", "LICENSE", "examples/**"],
+    "backend": ["src/**", "tests/**"]
+  },
+  "full_triggers": [
+    "gate_manifest.json",
+    "pyproject.toml",
+    ".github/workflows/**"
+  ],
+  "gates": [
+    {
+      "id": "secrets_guard",
+      "name": "Secrets & .env Isolation Guard",
+      "tier": "static",
+      "domains": ["*"],
+      "builtin": "secrets_guard",
+      "config": {
+        "scan_roots": ["src", "tests", "examples"]
+      }
+    },
+    {
+      "id": "code_bloat",
+      "name": "Per-File Code Bloat Cap",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "code_bloat",
+      "config": {
+        "scan_dirs": ["src"],
+        "soft_limit": 350,
+        "hard_cap": 500
+      }
+    },
+    {
+      "id": "pytest",
+      "name": "GateKit Unit Test Suite",
+      "tier": "heavy",
+      "domains": ["backend"],
+      "cmd": ["python", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "tests"],
+      "isolated_pytest_cache": true
+    }
+  ],
+  "release": {
+    "health_url": null,
+    "version_field": "version",
+    "require_clean_tree": true,
+    "require_qa_stamp": true,
+    "require_qa_stamp_max_age_s": 1800
+  }
+}

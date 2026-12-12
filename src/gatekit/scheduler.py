@@ -2,131 +2,37 @@
 
 from __future__ import annotations
 
-import os
-import re
 import shutil
-import subprocess
-import sys
 import tempfile
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
-TIER_ORDER = ("static", "heavy", "e2e", "perf")
+from .gate_runner import (
+    TIER_ORDER,
+    GateResult,
+    GateRunContext,
+    GateSpec,
+    _build_gate_runtime,
+    _execute_single_gate,
+    default_max_workers,
+    recommended_pytest_workers,
+)
 
-
-def recommended_pytest_workers(parallel: bool = True) -> int:
-    """Throttle pytest-xdist workers under parallel gate execution to avoid Windows CPU thrashing."""
-    cpus = os.cpu_count() or 4
-    if parallel:
-        return max(2, cpus // 2)
-    return max(1, cpus)
-
-
-def default_max_workers() -> int:
-    cpus = os.cpu_count() or 4
-    return min(4, max(2, cpus // 2))
-
-
-@dataclass
-class GateRunContext:
-    """Isolated runtime context passed to each gate execution."""
-
-    gate_id: str
-    repo_root: Path
-    cwd: Path
-    tmp_root: Path
-    pytest_cache_dir: Path | None = None
-    hypothesis_dir: Path | None = None
-    env: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass
-class GateSpec:
-    """Declarative or callable gate specification."""
-
-    id: str
-    name: str = ""
-    tier: str = "heavy"
-    domains: list[str] = field(default_factory=lambda: ["*"])
-    cwd: str = "."
-    cmd: list[str] | None = None
-    fn: Callable[[GateRunContext], Any] | None = None
-    env: dict[str, str] = field(default_factory=dict)
-    locks: list[str] = field(default_factory=list)
-    depends_on: list[str] = field(default_factory=list)
-    isolated_pytest_cache: bool = False
-    isolated_hypothesis: bool = False
-    timeout_s: float = 600.0
-
-    def __post_init__(self) -> None:
-        if not self.name:
-            self.name = self.id
-        if self.cmd is None and self.fn is None:
-            raise ValueError(f"GateSpec {self.id!r} requires either cmd or fn")
-
-    @classmethod
-    def from_dict(cls, raw: dict[str, Any], *, strict: bool = False) -> GateSpec:
-        fn = raw.get("fn")
-        if fn is None and raw.get("builtin"):
-            from .builtin_gates import resolve_builtin_gate
-
-            fn = resolve_builtin_gate(str(raw["builtin"]), raw.get("config"), strict=strict)
-        return cls(
-            id=str(raw["id"]),
-            name=str(raw.get("name") or raw["id"]),
-            tier=str(raw.get("tier", "heavy")),
-            domains=list(raw.get("domains", ["*"])),
-            cwd=str(raw.get("cwd", ".")),
-            cmd=list(raw["cmd"]) if raw.get("cmd") is not None else None,
-            fn=fn,
-            env=dict(raw.get("env", {})),
-            locks=list(raw.get("locks", [])),
-            depends_on=list(raw.get("depends_on", [])),
-            isolated_pytest_cache=bool(raw.get("isolated_pytest_cache", False)),
-            isolated_hypothesis=bool(raw.get("isolated_hypothesis", False)),
-            timeout_s=float(raw.get("timeout_s", 600.0)),
-        )
-
-
-@dataclass
-class GateResult:
-    """Execution outcome of a single gate."""
-
-    id: str
-    name: str
-    tier: str
-    passed: bool
-    skipped: bool = False
-    skip_reason: str = ""
-    returncode: int = 0
-    duration_s: float = 0.0
-    started_monotonic: float = 0.0
-    finished_monotonic: float = 0.0
-    stdout: str = ""
-    stderr: str = ""
-    message: str = ""
-    details: dict[str, Any] = field(default_factory=dict)
-    cmd_executed: list[str] | None = None
-    injected_env: dict[str, str] = field(default_factory=dict)
-    locks: list[str] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "name": self.name,
-            "tier": self.tier,
-            "passed": self.passed,
-            "skipped": self.skipped,
-            "skip_reason": self.skip_reason,
-            "returncode": self.returncode,
-            "duration_s": round(self.duration_s, 3),
-            "message": self.message,
-            "details": self.details,
-            "locks": list(self.locks),
-        }
+__all__ = [
+    "TIER_ORDER",
+    "GateRunContext",
+    "GateSpec",
+    "GateResult",
+    "ScheduleResult",
+    "recommended_pytest_workers",
+    "default_max_workers",
+    "run_gates_parallel",
+    "_build_gate_runtime",
+    "_execute_single_gate",
+]
 
 
 @dataclass
@@ -172,198 +78,6 @@ def _validate_dag(specs: list[GateSpec]) -> None:
 
     for s in specs:
         dfs(s.id, [])
-
-
-def _resolve_executable(cmd0: str) -> str:
-    if cmd0 in ("python", "python3"):
-        return sys.executable
-    resolved = shutil.which(cmd0)
-    return resolved if resolved else cmd0
-
-
-def _build_gate_runtime(
-    spec: GateSpec,
-    repo_root: Path,
-    tmp_root: Path,
-) -> tuple[GateRunContext, list[str] | None, dict[str, str]]:
-    safe_id = re.sub(r"[^a-zA-Z0-9_.-]+", "_", spec.id)
-    gate_cwd = Path(spec.cwd)
-    if not gate_cwd.is_absolute():
-        gate_cwd = (repo_root / gate_cwd).resolve()
-
-    injected_env: dict[str, str] = dict(spec.env)
-    pytest_cache_dir: Path | None = None
-    hypothesis_dir: Path | None = None
-
-    cmd_exec: list[str] | None = None
-    if spec.cmd is not None:
-        cmd_exec = [_resolve_executable(spec.cmd[0]), *spec.cmd[1:]]
-
-    is_wsl_cmd = bool(cmd_exec and Path(cmd_exec[0]).stem.lower() == "wsl")
-
-    if spec.isolated_pytest_cache:
-        if is_wsl_cmd:
-            wsl_cache = f"/tmp/gatekit_pytest_{safe_id}_{os.getpid()}"
-            if cmd_exec is not None:
-                cmd_exec.extend(["-o", f"cache_dir={wsl_cache}"])
-        else:
-            pytest_cache_dir = tmp_root / f"pytest_{safe_id}"
-            pytest_cache_dir.mkdir(parents=True, exist_ok=True)
-            if cmd_exec is not None:
-                cmd_exec.extend(["-o", f"cache_dir={pytest_cache_dir}"])
-
-    if spec.isolated_hypothesis:
-        if is_wsl_cmd:
-            injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = f"/tmp/gatekit_hyp_{safe_id}_{os.getpid()}"
-        else:
-            hypothesis_dir = tmp_root / f"hyp_{safe_id}"
-            hypothesis_dir.mkdir(parents=True, exist_ok=True)
-            injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = str(hypothesis_dir)
-
-    full_env = os.environ.copy()
-    full_env.setdefault("PYTHONUTF8", "1")
-    full_env.setdefault("PYTHONIOENCODING", "utf-8")
-    full_env.update(injected_env)
-
-    ctx = GateRunContext(
-        gate_id=spec.id,
-        repo_root=repo_root,
-        cwd=gate_cwd,
-        tmp_root=tmp_root,
-        pytest_cache_dir=pytest_cache_dir,
-        hypothesis_dir=hypothesis_dir,
-        env=full_env,
-    )
-    return ctx, cmd_exec, injected_env
-
-
-def _execute_single_gate(spec: GateSpec, repo_root: Path, tmp_root: Path) -> GateResult:
-    ctx, cmd_exec, injected_env = _build_gate_runtime(spec, repo_root, tmp_root)
-    t0 = time.monotonic()
-
-    if spec.fn is not None:
-        from .audit_gates import AuditGateResult
-
-        try:
-            raw = spec.fn(ctx)
-            t1 = time.monotonic()
-            skipped = False
-            skip_reason = ""
-            if isinstance(raw, AuditGateResult):
-                passed = bool(raw.passed)
-                skipped = bool(raw.skipped)
-                skip_reason = raw.skip_reason
-                msg = raw.summary or raw.skip_reason
-                details = raw.to_dict()
-            elif isinstance(raw, tuple):
-                passed = bool(raw[0])
-                msg = str(raw[1]) if len(raw) > 1 else ""
-                details = raw[2] if len(raw) > 2 and isinstance(raw[2], dict) else {}
-            else:
-                passed = bool(raw)
-                msg = "passed" if passed else "failed"
-                details = {}
-            return GateResult(
-                id=spec.id,
-                name=spec.name,
-                tier=spec.tier,
-                passed=passed,
-                skipped=skipped,
-                skip_reason=skip_reason,
-                returncode=0 if passed else 1,
-                duration_s=t1 - t0,
-                started_monotonic=t0,
-                finished_monotonic=t1,
-                message=msg,
-                details=details,
-                cmd_executed=cmd_exec,
-                injected_env=injected_env,
-                locks=list(spec.locks),
-            )
-        except Exception as exc:
-            t1 = time.monotonic()
-            return GateResult(
-                id=spec.id,
-                name=spec.name,
-                tier=spec.tier,
-                passed=False,
-                returncode=1,
-                duration_s=t1 - t0,
-                started_monotonic=t0,
-                finished_monotonic=t1,
-                stderr=str(exc),
-                message=f"exception: {exc}",
-                cmd_executed=cmd_exec,
-                injected_env=injected_env,
-                locks=list(spec.locks),
-            )
-
-    assert cmd_exec is not None
-    try:
-        proc = subprocess.run(
-            cmd_exec,
-            cwd=str(ctx.cwd),
-            env=ctx.env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=spec.timeout_s,
-        )
-        t1 = time.monotonic()
-        passed = proc.returncode == 0
-        msg = "passed" if passed else f"exit code {proc.returncode}"
-        return GateResult(
-            id=spec.id,
-            name=spec.name,
-            tier=spec.tier,
-            passed=passed,
-            returncode=proc.returncode,
-            duration_s=t1 - t0,
-            started_monotonic=t0,
-            finished_monotonic=t1,
-            stdout=proc.stdout,
-            stderr=proc.stderr,
-            message=msg,
-            cmd_executed=cmd_exec,
-            injected_env=injected_env,
-            locks=list(spec.locks),
-        )
-    except subprocess.TimeoutExpired as exc:
-        t1 = time.monotonic()
-        return GateResult(
-            id=spec.id,
-            name=spec.name,
-            tier=spec.tier,
-            passed=False,
-            returncode=124,
-            duration_s=t1 - t0,
-            started_monotonic=t0,
-            finished_monotonic=t1,
-            stdout=exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""),
-            stderr=exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or ""),
-            message=f"timed out after {spec.timeout_s}s",
-            cmd_executed=cmd_exec,
-            injected_env=injected_env,
-            locks=list(spec.locks),
-        )
-    except OSError as exc:
-        t1 = time.monotonic()
-        return GateResult(
-            id=spec.id,
-            name=spec.name,
-            tier=spec.tier,
-            passed=False,
-            returncode=127,
-            duration_s=t1 - t0,
-            started_monotonic=t0,
-            finished_monotonic=t1,
-            stderr=str(exc),
-            message=f"os error: {exc}",
-            cmd_executed=cmd_exec,
-            injected_env=injected_env,
-            locks=list(spec.locks),
-        )
 
 
 def _run_tier_dag(
@@ -427,7 +141,6 @@ def _run_tier_dag(
                     active_locks.difference_update(spec.locks)
                     completed[spec.id] = fut.result()
             elif pending and not progressed:
-                # Defensive guard against cross-tier unsatisfied dependencies
                 for spec in pending:
                     completed[spec.id] = GateResult(
                         id=spec.id,
@@ -476,7 +189,6 @@ def run_gates_parallel(
     effective_workers = 1 if serial else max(1, int(max_workers or default_max_workers()))
     scheduled_ids = {s.id for s in specs}
 
-    # Group by tier preserving canonical tier ordering
     tiers_present: list[str] = [t for t in TIER_ORDER if any(s.tier == t for s in specs)]
     for s in specs:
         if s.tier not in tiers_present:

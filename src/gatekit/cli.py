@@ -11,6 +11,7 @@ from typing import Any
 from . import get_version_info
 from .audit_gates import run_project_audits
 from .diff_classifier import classify_repo, select_gates_for_classification
+from .doctor import run_doctor
 from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
 from .manifest import ManifestError, load_manifest, read_local_version
 from .release_guard import drift_watch, verify_release_readiness
@@ -252,6 +253,16 @@ def _cmd_hook(args: argparse.Namespace) -> int:
     return 0 if res.dry_run_passed else 1
 
 
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    rep = run_doctor(args.repo, projects_json_path=args.projects)
+    if args.json:
+        print(json.dumps(rep.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(rep.format_text())
+    passed = rep.strict_ok if args.strict else rep.ok
+    return 0 if passed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gatekit",
@@ -329,6 +340,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_hk.add_argument("--config-dir", default=None, help="Override Antigravity config dir (default: ~/.gemini/config)")
     p_hk.add_argument("--json", action="store_true", help="Emit JSON output")
     p_hk.set_defaults(func=_cmd_hook)
+
+    # doctor (environment & external dependency diagnostics)
+    p_doc = sub.add_parser("doctor", help="Check Python, git, projects.json, ast-grep, SHACL, knip, jscpd, and hook readiness")
+    p_doc.add_argument("--repo", default=".", help="Path to target repository")
+    p_doc.add_argument("--projects", default=None, help="Optional explicit projects.json path")
+    p_doc.add_argument("--strict", action="store_true", help="Exit 1 if any optional dependency is missing")
+    p_doc.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_doc.set_defaults(func=_cmd_doctor)
 
     return parser
 

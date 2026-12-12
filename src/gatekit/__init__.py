@@ -27,6 +27,11 @@ from .diff_classifier import (
     normalize_rel_path,
     select_gates_for_classification,
 )
+from .doctor import (
+    DoctorCheck,
+    DoctorReport,
+    run_doctor,
+)
 from .hook_installer import (
     HookInstallResult,
     install_antigravity_hook,
@@ -160,4 +165,7 @@ __all__ = [
     "HookInstallResult",
     "install_antigravity_hook",
     "uninstall_antigravity_hook",
+    "DoctorCheck",
+    "DoctorReport",
+    "run_doctor",
 ]
