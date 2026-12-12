@@ -30,6 +30,7 @@ class DetectedProject:
     python_src_dirs: list[str] = field(default_factory=list)
     ts_src_dirs: list[str] = field(default_factory=list)
     pytest_dir: str | None = None
+    has_tsconfig: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -103,6 +104,8 @@ def detect_project_stack(
 
     backend_dir = "backend" if has_backend_sub else "."
     frontend_dir = "frontend" if has_frontend_sub else "."
+    fe_root = (root / frontend_dir) if frontend_dir != "." else root
+    has_tsconfig = (fe_root / "tsconfig.json").is_file()
 
     # Version SSOT detection
     if (root / "version.json").is_file():
@@ -165,6 +168,7 @@ def detect_project_stack(
         python_src_dirs=py_dirs,
         ts_src_dirs=ts_dirs,
         pytest_dir=pytest_dir,
+        has_tsconfig=has_tsconfig,
     )
 
 
@@ -229,6 +233,15 @@ def build_manifest_template(det: DetectedProject) -> dict[str, Any]:
     ]
 
     if det.has_node_ts:
+        if det.has_tsconfig:
+            gates.append({
+                "id": "tsc",
+                "name": "TypeScript Type Check (tsc)",
+                "tier": "static",
+                "domains": ["frontend"],
+                "cwd": det.frontend_dir,
+                "cmd": ["npx", "--no-install", "tsc", "--noEmit"],
+            })
         knip_cfg: dict[str, Any] = {}
         if det.frontend_dir != ".":
             knip_cfg["cwd"] = det.frontend_dir

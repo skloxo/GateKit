@@ -65,3 +65,23 @@ def test_init_cli_dry_run_and_json(tmp_path: Path, capsys):
     assert payload["dry_run"] is True
     assert payload["detected"]["stack"] == "node_ts_vite"
     assert not (tmp_path / "gate_manifest.json").exists()
+
+
+def test_scaffold_generates_tsc_gate_when_tsconfig_present(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "app"\nversion = "0.1.0"\n', encoding="utf-8")
+    (tmp_path / "frontend").mkdir()
+    (tmp_path / "frontend" / "package.json").write_text('{"name":"fe","version":"0.1.0"}\n', encoding="utf-8")
+    (tmp_path / "frontend" / "tsconfig.json").write_text('{"compilerOptions":{}}\n', encoding="utf-8")
+    (tmp_path / "frontend" / "src").mkdir()
+    (tmp_path / "frontend" / "src" / "main.ts").write_text("export const a = 1;\n", encoding="utf-8")
+
+    res = scaffold_project(tmp_path)
+    assert res.detected.stack == "fullstack_python_vite"
+    assert res.detected.has_tsconfig is True
+
+    manifest = load_manifest(tmp_path)
+    tsc_gates = [g for g in manifest["gates"] if g["id"] == "tsc"]
+    assert len(tsc_gates) == 1
+    assert tsc_gates[0]["cwd"] == "frontend"
+    assert tsc_gates[0]["cmd"] == ["npx", "--no-install", "tsc", "--noEmit"]
+    assert tsc_gates[0]["domains"] == ["frontend"]
