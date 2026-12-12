@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "projects": [
+    {
+      "name": "example-fullstack-app",
+      "stack": "fullstack_python_vite",
+      "path": "path/to/your/project",
+      "manifest": "gate_manifest.json",
+      "manifest_optional": false,
+      "health_url": "https://example.com/api/v1/health",
+      "version_file": "version.json",
+      "tag_prefix": "v"
+    }
+  ]
+}

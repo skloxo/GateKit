@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://workspace.local/gatekit/schema/gate_manifest.schema.json",
+  "title": "GateKit Project Manifest",
+  "description": "Declarative cross-project quality gate, smart diff routing, and release guard manifest supporting Fullstack Python+Vite, Pure Python, Node/TS/Vite, and Go/Docker stacks.",
+  "type": "object",
+  "required": ["schema_version", "project", "domains", "full_triggers", "gates"],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "project": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": true,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "stack": {
+          "type": "string",
+          "enum": [
+            "fullstack_python_vite",
+            "pure_python",
+            "node_ts_vite",
+            "go_docker",
+            "custom"
+          ],
+          "default": "custom"
+        },
+        "version_file": {
+          "type": "string",
+          "default": "version.json",
+          "description": "Relative path to version SSOT file (.json, pyproject.toml, package.json, or plain VERSION text file)."
+        },
+        "version_field": {
+          "type": "string",
+          "default": "version",
+          "description": "Field name (or dotted path) inside JSON/TOML version_file."
+        },
+        "tag_prefix": {
+          "type": "string",
+          "default": "v"
+        },
+        "summary_path": {
+          "type": "string",
+          "default": "reports/summary.json"
+        }
+      }
+    },
+    "domains": {
+      "type": "object",
+      "description": "Map of domain name -> list of POSIX glob patterns. 'docs_only' is the strict allowlist domain for docs-only downgrade.",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string", "minLength": 1 }
+      }
+    },
+    "full_triggers": {
+      "type": "array",
+      "description": "POSIX glob patterns that unconditionally force Fail-Closed escalation to 'full' mode.",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "gates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "cmd"],
+        "additionalProperties": true,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string",
+            "enum": ["static", "heavy", "e2e", "perf"],
+            "default": "heavy"
+          },
+          "domains": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "default": ["*"]
+          },
+          "cwd": {
+            "type": "string",
+            "default": "."
+          },
+          "cmd": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "locks": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "default": []
+          },
+          "depends_on": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "default": []
+          },
+          "isolated_pytest_cache": {
+            "type": "boolean",
+            "default": false
+          },
+          "isolated_hypothesis": {
+            "type": "boolean",
+            "default": false
+          },
+          "timeout_s": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "default": 600
+          },
+          "optional": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      }
+    },
+    "artifact_freshness": {
+      "type": "array",
+      "description": "Verify generated artifacts are at least as fresh as their source files.",
+      "items": {
+        "$ref": "#/$defs/artifactFreshnessRule"
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "health_url": {
+          "type": ["string", "null"],
+          "format": "uri"
+        },
+        "version_field": {
+          "type": "string",
+          "default": "version"
+        },
+        "health_timeout_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 5
+        },
+        "require_clean_tree": {
+          "type": "boolean",
+          "default": true
+        },
+        "require_qa_stamp": {
+          "type": "boolean",
+          "default": true
+        },
+        "require_qa_stamp_max_age_s": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1800
+        },
+        "docs_only_deploy_allowlist_domain": {
+          "type": "string",
+          "default": "docs_only"
+        },
+        "artifact_freshness": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifactFreshnessRule"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "artifactFreshnessRule": {
+      "type": "object",
+      "required": ["sources", "artifacts"],
+      "additionalProperties": true,
+      "properties": {
+        "name": { "type": "string" },
+        "sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

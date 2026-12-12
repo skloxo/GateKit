@@ -1,0 +1,251 @@
+"""Unified CLI for GateKit: verify, release-check, and drift-watch."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .audit_gates import run_project_audits
+from .diff_classifier import classify_repo, select_gates_for_classification
+from .manifest import ManifestError, load_manifest, read_local_version
+from .release_guard import drift_watch, verify_release_readiness
+from .scheduler import run_gates_parallel
+from .stamp import DEFAULT_SUMMARY_PATH, write_qa_stamp
+
+
+def _configure_stdio() -> None:
+    if sys.platform == "win32":
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+            except Exception:
+                pass
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    try:
+        manifest = load_manifest(repo, args.manifest)
+    except ManifestError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+
+    proj = manifest["project"]
+    docs_domain = manifest["release"].get("docs_only_deploy_allowlist_domain", "docs_only")
+
+    classification_dict: dict[str, Any] | None = None
+    if args.full or args.strict:
+        mode = "full"
+        domains = sorted(manifest["domains"].keys()) or ["full"]
+        reason = "forced_strict" if args.strict else "forced_full"
+    elif args.docs_only:
+        mode = docs_domain
+        domains = [docs_domain]
+        reason = "forced_docs_only"
+    else:
+        cls = classify_repo(
+            repo,
+            manifest,
+            base_ref=args.base_ref,
+            strict_release=bool(args.strict),
+        )
+        mode = cls.mode
+        domains = cls.domains
+        reason = cls.reason
+        classification_dict = cls.to_dict()
+
+    selected = select_gates_for_classification(
+        manifest["gates"],
+        mode=mode,
+        domains=domains,
+        include_optional=bool(args.include_optional),
+    )
+
+    sched = run_gates_parallel(
+        selected,
+        repo,
+        max_workers=args.max_workers,
+        serial=bool(args.serial),
+        no_fail_fast=bool(args.no_fail_fast),
+    )
+
+    local_ver = read_local_version(
+        repo,
+        version_file=proj["version_file"],
+        version_field=proj["version_field"],
+    ) or ""
+    summary_path = proj.get("summary_path", DEFAULT_SUMMARY_PATH)
+
+    stamp_dict: dict[str, Any] | None = None
+    try:
+        stamp_dict = write_qa_stamp(
+            repo,
+            mode=mode,
+            domains=domains,
+            all_passed=sched.all_passed,
+            version=local_ver,
+            summary_path=summary_path,
+            extra={
+                "project": proj["name"],
+                "gatekit_run": sched.to_dict(),
+            },
+        )
+    except Exception as exc:
+        print(f"[WARN] Could not write QA stamp: {exc}", file=sys.stderr)
+
+    if args.json:
+        payload = {
+            "mode": mode,
+            "domains": domains,
+            "reason": reason,
+            "classification": classification_dict,
+            "schedule": sched.to_dict(),
+            "qa_stamp": stamp_dict,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(f">>> GateKit Verify [{proj['name']}] mode={mode} domains={domains} ({reason})")
+        for r in sched.results:
+            tag = "SKIP" if r.skipped else ("PASS" if r.passed else "FAIL")
+            extra_msg = f" ({r.skip_reason or r.message})" if (r.skipped or not r.passed) else ""
+            print(f"  [{tag}] {r.id} [{r.tier}] {r.duration_s:.2f}s{extra_msg}")
+        status = "SUCCESS" if sched.all_passed else "FAILED"
+        print(
+            f">>> {status}: {len(sched.results)} gate(s), "
+            f"{len(sched.failed_gates())} failed, {len(sched.skipped_gates())} skipped "
+            f"in {sched.total_duration_s:.2f}s"
+        )
+    return 0 if sched.all_passed else 1
+
+
+def _cmd_release_check(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    try:
+        manifest = load_manifest(repo, args.manifest)
+    except ManifestError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+
+    res = verify_release_readiness(
+        repo,
+        manifest,
+        docs_only=bool(args.docs_only),
+        allow_dirty=bool(args.allow_dirty),
+        offline_ok=bool(args.offline_ok),
+        skip_stamp_check=bool(args.skip_stamp_check),
+    )
+
+    if args.json:
+        print(json.dumps(res.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        proj_name = manifest["project"]["name"]
+        print(
+            f">>> GateKit Release Check [{proj_name}] "
+            f"local={res.local_version or '-'} live={res.live_version or '-'} base={res.base_ref or '-'}"
+        )
+        for w in res.warnings:
+            print(f"  [WARN] {w}")
+        for e in res.errors:
+            print(f"  [FAIL] {e}")
+        if res.ok:
+            mode = res.classification.mode if res.classification else "-"
+            print(f"  [PASS] Release readiness verified (classified mode={mode})")
+    return 0 if res.ok else 1
+
+
+def _cmd_drift_watch(args: argparse.Namespace) -> int:
+    report = drift_watch(args.projects, timeout_s=float(args.timeout))
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.format_text())
+    if args.fail_on_drift and report.any_drift:
+        return 2
+    return 0
+
+
+def _cmd_audit(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    data_ttl = Path(args.data_ttl).resolve() if args.data_ttl else None
+    shapes_ttl = Path(args.shapes_ttl).resolve() if args.shapes_ttl else None
+    results = run_project_audits(repo, data_ttl=data_ttl, shapes_ttl=shapes_ttl, include_jscpd=bool(args.jscpd))
+    all_ok = all(r.passed for r in results)
+    if args.json:
+        print(json.dumps({"passed": all_ok, "gates": [r.to_dict() for r in results]}, ensure_ascii=False, indent=2))
+    else:
+        print(f">>> GateKit Audit [{repo.name}]")
+        for r in results:
+            tag = "SKIP" if r.skipped else ("PASS" if r.passed else "FAIL")
+            print(f"  [{tag}] {r.gate} {r.duration_s:.3f}s ({r.skip_reason or r.summary})")
+            for d in r.details[:5]:
+                print(f"       {d}")
+    return 0 if all_ok else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="gatekit",
+        description="Universal Cross-Project Smart Gate & Release Guard Engine",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # verify
+    p_ver = sub.add_parser("verify", help="Run smart diff-routed or full quality gates")
+    p_ver.add_argument("--repo", default=".", help="Path to target git repository")
+    p_ver.add_argument("--manifest", default=None, help="Optional explicit gate_manifest.json path")
+    mode_grp = p_ver.add_mutually_exclusive_group()
+    mode_grp.add_argument("--auto", action="store_true", help="Auto-route domains from 4-source git diff (default)")
+    mode_grp.add_argument("--full", action="store_true", help="Force full gate suite")
+    mode_grp.add_argument("--docs-only", action="store_true", help="Force docs_only gate subset")
+    p_ver.add_argument("--strict", action="store_true", help="Strict full verification")
+    p_ver.add_argument("--serial", action="store_true", help="Execute all gates serially (max_workers=1)")
+    p_ver.add_argument("--no-fail-fast", action="store_true", help="Continue heavy gates after static failure")
+    p_ver.add_argument("--base-ref", default=None, help="Explicit git base ref for --auto diff")
+    p_ver.add_argument("--max-workers", type=int, default=None, help="Max concurrent workers")
+    p_ver.add_argument("--include-optional", action="store_true", help="Include optional e2e/perf gates")
+    p_ver.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_ver.set_defaults(func=_cmd_verify)
+
+    # release-check
+    p_rel = sub.add_parser("release-check", help="Validate dirty tree, live health, QA stamp, and --docs-only guard")
+    p_rel.add_argument("--repo", default=".", help="Path to target git repository")
+    p_rel.add_argument("--manifest", default=None, help="Optional explicit gate_manifest.json path")
+    p_rel.add_argument("--docs-only", action="store_true", help="Assert 100% of changes since live tag are docs_only")
+    p_rel.add_argument("--allow-dirty", action="store_true", help="Bypass clean working tree requirement")
+    p_rel.add_argument("--offline-ok", action="store_true", help="Allow unreachable live health endpoint")
+    p_rel.add_argument("--skip-stamp-check", action="store_true", help="Emergency bypass of QA stamp check")
+    p_rel.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_rel.set_defaults(func=_cmd_release_check)
+
+    # drift-watch
+    p_dr = sub.add_parser("drift-watch", help="Check all registered projects for unreleased local changes")
+    p_dr.add_argument("--projects", default=None, help="Path to projects.json registry")
+    p_dr.add_argument("--fail-on-drift", action="store_true", help="Exit 2 when any project has drift")
+    p_dr.add_argument("--timeout", type=float, default=5.0, help="Health endpoint HTTP timeout in seconds")
+    p_dr.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_dr.set_defaults(func=_cmd_drift_watch)
+
+    # audit (GateKit 2.0: ast-grep + SHACL + jscpd)
+    p_au = sub.add_parser("audit", help="Run universal ast-grep, SHACL, and jscpd audit gates")
+    p_au.add_argument("--repo", default=".", help="Path to target project directory")
+    p_au.add_argument("--data-ttl", default=None, help="Optional RDF data.ttl for SHACL validation")
+    p_au.add_argument("--shapes-ttl", default=None, help="Optional SHACL shapes.ttl")
+    p_au.add_argument("--jscpd", action="store_true", help="Include jscpd duplication ratchet check")
+    p_au.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_au.set_defaults(func=_cmd_audit)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

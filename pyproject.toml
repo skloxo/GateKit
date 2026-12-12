@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gatekit"
+version = "0.2.0"
+description = "Cross-project smart quality gate, anti-hand-roll AST guard, SHACL data audit, and release guard engine."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+gatekit = "gatekit.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+gatekit = ["schema/*.json"]
