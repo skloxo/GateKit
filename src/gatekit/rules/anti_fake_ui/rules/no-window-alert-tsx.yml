@@ -1,0 +1,6 @@
+id: no-window-alert-tsx
+language: tsx
+severity: error
+message: Replace raw window.alert() with proper UI notification component.
+rule:
+  pattern: window.alert($$$A)

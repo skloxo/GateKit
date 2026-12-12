@@ -1,0 +1,6 @@
+id: no-noop-onclick-tsx
+language: tsx
+severity: error
+message: Dead no-op onClick handler detected; wire real action or remove control.
+rule:
+  pattern: onClick={() => {}}

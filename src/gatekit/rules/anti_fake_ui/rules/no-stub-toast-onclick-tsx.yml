@@ -1,0 +1,6 @@
+id: no-stub-toast-onclick-tsx
+language: tsx
+severity: warning
+message: Stub onClick only fires a toast without invoking an action.
+rule:
+  pattern: onClick={() => toast.$M($$$A)}

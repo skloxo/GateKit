@@ -389,6 +389,24 @@ def scaffold_project(
             created=created,
             skipped=skipped,
         )
+        if det.has_node_ts:
+            for extra_rel, extra_body in (
+                (
+                    "scripts/ast_rules/no-empty-catch-tsx.yml",
+                    "id: no-empty-catch-tsx\nlanguage: tsx\nseverity: error\n"
+                    "message: Do not silently swallow exceptions in an empty catch block.\n"
+                    "rule:\n  any:\n    - pattern: try { $$$A } catch ($ERR) {}\n    - pattern: try { $$$A } catch {}\n",
+                ),
+                (
+                    "scripts/ast_rules/no-noop-onclick-tsx.yml",
+                    "id: no-noop-onclick-tsx\nlanguage: tsx\nseverity: error\n"
+                    "message: Dead no-op onClick handler detected; wire real action or remove control.\n"
+                    "rule:\n  pattern: onClick={() => {}}\n",
+                ),
+            ):
+                _write_if_allowed(
+                    root, extra_rel, extra_body, force=force, dry_run=dry_run, created=created, skipped=skipped
+                )
 
         scan_paths = det.python_src_dirs + det.ts_src_dirs or ["src"]
         jscpd_cfg = {

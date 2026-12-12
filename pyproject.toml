@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gatekit"
-version = "0.2.19"
+version = "0.2.20"
 description = "Cross-project smart quality gate, anti-hand-roll AST guard, SHACL data audit, and release guard engine."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -25,4 +25,4 @@ gatekit = "gatekit.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-gatekit = ["schema/*.json", "hooks/*.py"]
+gatekit = ["schema/*.json", "hooks/*.py", "rules/*.yml", "rules/**/*.yml"]

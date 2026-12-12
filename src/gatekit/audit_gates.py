@@ -52,12 +52,18 @@ def run_ast_grep_gate(
     targets: list[str] | None = None,
     *,
     config_file: str | None = None,
+    preset: str | None = None,
+    exclude: list[str] | None = None,
     strict: bool = False,
 ) -> AuditGateResult:
     project_root = Path(project_root).resolve()
     explicit_cfg = config_file is not None
-    cfg_rel = config_file or "sgconfig.yml"
-    cfg = project_root / cfg_rel
+    if preset == "anti_fake_ui" and not explicit_cfg:
+        cfg = Path(__file__).resolve().parent / "rules" / "anti_fake_ui" / "sgconfig.yml"
+        cfg_rel = str(cfg)
+    else:
+        cfg_rel = config_file or "sgconfig.yml"
+        cfg = project_root / cfg_rel
     if not cfg.is_file():
         if explicit_cfg or strict:
             return AuditGateResult("ast_grep", False, errors=1, summary=f"missing config: {cfg_rel}")
@@ -96,16 +102,24 @@ def run_ast_grep_gate(
         )
     items = json.loads(raw_out) if raw_out.startswith("[") else []
     errs, warns = [], 0
+    if exclude:
+        from .git_utils import match_any_glob, normalize_rel_path
     for it in items:
+        raw_file = str(it.get("file", ""))
+        if exclude and raw_file:
+            rel_file = normalize_rel_path(raw_file)
+            if match_any_glob(rel_file, exclude):
+                continue
         sev = str(it.get("severity", "error")).lower()
         if sev == "error":
-            f = Path(str(it.get("file", ""))).name
+            f = Path(raw_file).name
             ln = int(it.get("range", {}).get("start", {}).get("line", 0)) + 1
             errs.append(f"[{it.get('ruleId')}] {f}:{ln} -> {it.get('message')}")
         else:
             warns += 1
+    gate_name = "ast_grep:anti_fake_ui" if preset == "anti_fake_ui" else "ast_grep"
     return AuditGateResult(
-        gate="ast_grep",
+        gate=gate_name,
         passed=len(errs) == 0,
         errors=len(errs),
         warnings=warns,
@@ -122,50 +136,11 @@ def run_shacl_gate(
     strict: bool = False,
     explicit_shapes: bool = False,
 ) -> AuditGateResult:
-    if not shapes_ttl.is_file():
-        if explicit_shapes or strict:
-            return AuditGateResult("shacl", False, errors=1, summary=f"missing shapes.ttl: {shapes_ttl.name}")
-        return AuditGateResult("shacl", True, skipped=True, skip_reason="missing shapes.ttl")
-    if not data_ttl.is_file():
-        if strict:
-            return AuditGateResult("shacl", False, errors=1, summary=f"missing data.ttl: {data_ttl.name}")
-        return AuditGateResult("shacl", True, skipped=True, skip_reason="missing data.ttl")
-    oo = find_tool_binary("open-ontologies", "open-ontologies", "OPEN_ONTOLOGIES_BIN")
-    if oo is None:
-        if strict:
-            return AuditGateResult("shacl", False, errors=1, summary="open-ontologies binary not installed")
-        return AuditGateResult("shacl", True, skipped=True, skip_reason="open-ontologies binary not installed")
+    from .shacl_gate import execute_shacl_gate
 
-    data_mtime = datetime.datetime.fromtimestamp(data_ttl.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-    t0 = time.perf_counter()
-    with tempfile.TemporaryDirectory(prefix="gk_shacl_") as td:
-        batch = f"load {data_ttl.resolve().as_posix()}\nshacl {shapes_ttl.resolve().as_posix()}\n"
-        res = subprocess.run(
-            [str(oo), "batch", "--no-connect", "--data-dir", td, "--json", "-"],
-            input=batch,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=120,
-        )
-    dt = round(time.perf_counter() - t0, 3)
-    lines = [ln.strip() for ln in res.stdout.splitlines() if ln.strip()]
-    if len(lines) < 2:
-        return AuditGateResult("shacl", False, errors=1, duration_s=dt, summary="engine error", details=[res.stderr[:300]])
-    shacl_obj = json.loads(lines[1]).get("result", {})
-    items = shacl_obj.get("violations", []) or []
-    viols = [v for v in items if str(v.get("severity", "Violation")).lower() == "violation"]
-    warns = [v for v in items if str(v.get("severity", "")).lower() == "warning"]
-    details = [f"[{v.get('severity')}] {str(v.get('focus_node','')).split('#')[-1]} -> {v.get('message')}" for v in viols[:15]]
+    oo = find_tool_binary("open-ontologies", "open-ontologies", "OPEN_ONTOLOGIES_BIN")
     return AuditGateResult(
-        gate="shacl",
-        passed=len(viols) == 0,
-        errors=len(viols),
-        warnings=len(warns),
-        duration_s=dt,
-        summary=f"violations={len(viols)}, warnings={len(warns)}, focus_nodes={shacl_obj.get('focus_nodes', 0)} (data_mtime={data_mtime})",
-        details=details,
+        **execute_shacl_gate(data_ttl, shapes_ttl, oo_bin=oo, strict=strict, explicit_shapes=explicit_shapes)
     )
 
 
@@ -411,6 +386,7 @@ def run_project_audits(
     include_jscpd: bool = False,
     include_knip: bool = False,
     include_vulture: bool = False,
+    include_anti_fake_ui: bool = False,
     manifest: dict[str, Any] | None = None,
     strict: bool = False,
 ) -> list[AuditGateResult]:
@@ -431,6 +407,8 @@ def run_project_audits(
                         project_root,
                         targets=cfg.get("targets"),
                         config_file=cfg.get("config_file"),
+                        preset=cfg.get("preset"),
+                        exclude=cfg.get("exclude"),
                         strict=strict,
                     )
                 )
@@ -479,6 +457,8 @@ def run_project_audits(
         results.append(run_jscpd_gate(project_root, strict=strict))
     if include_vulture and "vulture" not in seen_types:
         results.append(run_vulture_gate(project_root, strict=strict))
+    if include_anti_fake_ui:
+        results.append(run_ast_grep_gate(project_root, preset="anti_fake_ui", strict=strict))
     if manifest and manifest.get("shared_registry"):
         results.append(run_shared_registry_gate(project_root, manifest))
     return results

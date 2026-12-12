@@ -1,0 +1,8 @@
+id: no-empty-catch-tsx
+language: tsx
+severity: error
+message: Do not silently swallow exceptions in an empty catch block.
+rule:
+  any:
+    - pattern: try { $$$A } catch ($ERR) {}
+    - pattern: try { $$$A } catch {}
