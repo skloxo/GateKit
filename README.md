@@ -68,6 +68,17 @@ See ready-to-use templates in [`examples/`](examples/):
 - **Engine (`GateKit`)**: Pure generic scheduler, built-in static/audit gates, scaffolder, and Fail-Open hook. Zero business logic, zero credentials, zero personal paths.
 - **Target Repo**: Declarative configs only (`gate_manifest.json`, `sgconfig.yml`, `*.ttl`, `knip.json`, `.jscpd.json`).
 
+## Target Project Onboarding Contract (6 Rules)
+
+Projects integrating with GateKit should follow these 6 engineering conventions for reliable zero-friction enforcement:
+
+1. **Clear Domain & Static Boundaries**: Separate backend (`backend/` or `src/`), frontend (`frontend/` or `src/`), and unbundled static assets (`public/`) so `domains` diff routing and `knip` stay accurate.
+2. **Single Version SSOT + SemVer Tags**: Keep one authoritative `version_file` / `version_field` and tag releases with `vX.Y.Z` for `release-check` and `drift-watch`.
+3. **Non-Interactive, Idempotent Tests**: Test commands (`pytest`, `tsc`, `vitest`) must run headless with strict exit codes and use `locks` when sharing runtime state.
+4. **File Size Discipline**: Keep source files within `100-300` lines (hard cap `<= 500` lines) so `code_bloat` passes from day one.
+5. **Shared Component Registry (`shared_registry`)**: Declare canonical shared utilities/components and forbidden hand-roll regex patterns in `gate_manifest.json` so `audit` and `ast_guard_hook` catch wheel-reinvention on first write.
+6. **Health Endpoint Version (Web/API)**: Expose `{"version": "x.y.z"}` at `/health` or `/api/health` for automated `drift-watch` verification.
+
 ## License
 
 [MIT](LICENSE)
