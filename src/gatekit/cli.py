@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from . import get_version_info
 from .audit_gates import run_project_audits
 from .diff_classifier import classify_repo, select_gates_for_classification
 from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
@@ -93,6 +94,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             summary_path=summary_path,
             extra={
                 "project": proj["name"],
+                "gatekit_version": get_version_info(),
                 "gatekit_run": sched.to_dict(),
             },
         )
@@ -254,6 +256,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gatekit",
         description="Universal Cross-Project Smart Gate & Release Guard Engine",
+    )
+    parser.add_argument(
+        "-V", "--version",
+        action="version",
+        version=f"gatekit {get_version_info()}",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

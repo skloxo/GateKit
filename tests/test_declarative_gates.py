@@ -149,3 +149,11 @@ def test_audit_cli_reads_manifest_and_json_output(tmp_path: Path, capsys: pytest
     # Direct API check with manifest
     api_res = run_project_audits(tmp_path, manifest=validate_manifest(manifest_data))
     assert len(api_res) == 3
+
+
+def test_cli_version_flag(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit) as exc:
+        cli_main(["--version"])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert "gatekit 0.2.0" in out

@@ -76,10 +76,33 @@ from .stamp import (
     write_qa_stamp,
 )
 
-__version__ = "1.0.0"
+__version__ = "0.2.0"
+
+
+def get_version_info() -> str:
+    """Return GateKit semantic version + git short SHA (when running from editable repo)."""
+    import subprocess
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    if (repo_root / ".git").exists():
+        try:
+            res = subprocess.run(
+                [find_git_executable(), "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            sha = res.stdout.strip()
+            if res.returncode == 0 and sha:
+                return f"{__version__} ({sha})"
+        except Exception:
+            pass
+    return __version__
 
 __all__ = [
     "__version__",
+    "get_version_info",
     "DEFAULT_MANIFEST_NAME",
     "DEFAULT_SUMMARY_PATH",
     "ManifestError",
