@@ -203,6 +203,7 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "depends_on": list(depends_on),
                 "isolated_pytest_cache": bool(g.get("isolated_pytest_cache", False)),
                 "isolated_hypothesis": bool(g.get("isolated_hypothesis", False)),
+                "auto_pytest_xdist": bool(g.get("auto_pytest_xdist", False)),
                 "timeout_s": float(g.get("timeout_s", 600.0)),
                 "optional": bool(g.get("optional", tier in ("e2e", "perf"))),
             }

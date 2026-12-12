@@ -141,6 +141,10 @@
             "type": "boolean",
             "default": false
           },
+          "auto_pytest_xdist": {
+            "type": "boolean",
+            "default": false
+          },
           "timeout_s": {
             "type": "number",
             "exclusiveMinimum": 0,

@@ -27,6 +27,9 @@ def test_detect_and_scaffold_pure_python(tmp_path: Path):
     manifest = load_manifest(tmp_path)
     ids = [g["id"] for g in manifest["gates"]]
     assert "secrets_guard" in ids and "code_bloat" in ids and "ast_grep" in ids and "pytest" in ids
+    pt_gate = next(g for g in manifest["gates"] if g["id"] == "pytest")
+    assert pt_gate["locks"] == ["backend_runtime"]
+    assert pt_gate["auto_pytest_xdist"] is True
 
     # Re-running without --force must skip all existing files
     res2 = scaffold_project(tmp_path)

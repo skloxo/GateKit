@@ -315,3 +315,22 @@ def test_audit_and_runner_resolve_symlink_or_junction_realpath(tmp_path: Path, m
     ctx, _, _ = _build_gate_runtime(GateSpec(id="g", cmd=["echo"]), link_dir, tmp_path / "tmp")
     assert ctx.repo_root == real_dir.resolve()
     assert ctx.cwd == real_dir.resolve()
+
+
+def test_auto_pytest_xdist_injection_and_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from gatekit.gate_runner import GateSpec, _build_gate_runtime
+
+    spec = GateSpec(id="pt", cmd=["python", "-m", "pytest", "tests"], auto_pytest_xdist=True)
+
+    monkeypatch.setattr("gatekit.gate_runner.importlib.util.find_spec", lambda name: object() if name == "xdist" else None)
+    _, cmd_with, _ = _build_gate_runtime(spec, tmp_path, tmp_path / "tmp1")
+    assert cmd_with is not None and "-n" in cmd_with
+
+    monkeypatch.setattr("gatekit.gate_runner.importlib.util.find_spec", lambda name: None)
+    _, cmd_without, _ = _build_gate_runtime(spec, tmp_path, tmp_path / "tmp2")
+    assert cmd_without is not None and "-n" not in cmd_without
+
+    spec_explicit = GateSpec(id="pt2", cmd=["python", "-m", "pytest", "-n", "2", "tests"], auto_pytest_xdist=True)
+    monkeypatch.setattr("gatekit.gate_runner.importlib.util.find_spec", lambda name: object())
+    _, cmd_exp, _ = _build_gate_runtime(spec_explicit, tmp_path, tmp_path / "tmp3")
+    assert cmd_exp is not None and cmd_exp.count("-n") == 1

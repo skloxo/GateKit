@@ -272,7 +272,9 @@ def build_manifest_template(det: DetectedProject) -> dict[str, Any]:
             "domains": ["backend"],
             "cwd": det.backend_dir,
             "cmd": ["python", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "tests"],
+            "locks": ["backend_runtime"],
             "isolated_pytest_cache": True,
+            "auto_pytest_xdist": True,
         })
 
     raw = {

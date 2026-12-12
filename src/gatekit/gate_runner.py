@@ -1,6 +1,7 @@
 """Gate execution primitives: GateSpec, GateResult, isolated runtime builder, and single-gate executor."""
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import shutil
@@ -56,6 +57,7 @@ class GateSpec:
     depends_on: list[str] = field(default_factory=list)
     isolated_pytest_cache: bool = False
     isolated_hypothesis: bool = False
+    auto_pytest_xdist: bool = False
     timeout_s: float = 600.0
 
     def __post_init__(self) -> None:
@@ -84,6 +86,7 @@ class GateSpec:
             depends_on=list(raw.get("depends_on", [])),
             isolated_pytest_cache=bool(raw.get("isolated_pytest_cache", False)),
             isolated_hypothesis=bool(raw.get("isolated_hypothesis", False)),
+            auto_pytest_xdist=bool(raw.get("auto_pytest_xdist", False)),
             timeout_s=float(raw.get("timeout_s", 600.0)),
         )
 
@@ -171,6 +174,11 @@ def _build_gate_runtime(
             hypothesis_dir = tmp_root / f"hyp_{safe_id}"
             hypothesis_dir.mkdir(parents=True, exist_ok=True)
             injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = str(hypothesis_dir)
+
+    if spec.auto_pytest_xdist and cmd_exec is not None and not is_wsl_cmd:
+        has_n = "-n" in cmd_exec or any(a.startswith(("-n=", "--numprocesses")) for a in cmd_exec)
+        if not has_n and importlib.util.find_spec("xdist") is not None:
+            cmd_exec.extend(["-n", str(recommended_pytest_workers(parallel=True))])
 
     full_env = os.environ.copy()
     full_env.setdefault("PYTHONUTF8", "1")
