@@ -193,3 +193,46 @@ def test_ast_grep_invalid_yaml_fails_instead_of_silent_pass(tmp_path: Path):
 
     res = run_ast_grep_gate(tmp_path, targets=["."])
     assert res.passed is False and not res.skipped
+
+
+def test_projects_json_discovery_and_workspace_root_resolution(tmp_path: Path):
+    from gatekit.release_guard import discover_projects_json, drift_watch
+
+    ws = tmp_path / "ws"
+    reg = ws / ".agents" / "gatekit" / "projects.json"
+    reg.parent.mkdir(parents=True)
+    sub = ws / "coding" / "demo"
+    sub.mkdir(parents=True)
+    reg.write_text(
+        json.dumps({"projects": [{"name": "demo", "path": "coding/demo"}, {"name": "gone", "path": "coding/gone"}]}),
+        encoding="utf-8",
+    )
+    found = discover_projects_json(start_dir=sub)
+    assert found == reg.resolve()
+
+    rep = drift_watch(reg)
+    by_name = {e.name: e for e in rep.entries}
+    assert by_name["demo"].status != "missing_repo"
+    assert by_name["gone"].status == "missing_repo"
+    assert by_name["gone"].has_drift is True
+    assert rep.any_drift is True
+
+
+def test_dynamic_pyproject_version_fallback_and_wsl_cache_path(tmp_path: Path):
+    from gatekit.manifest import read_local_version
+    from gatekit.scheduler import GateSpec, _build_gate_runtime
+
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "vk"\ndynamic = ["version"]\n', encoding="utf-8")
+    (tmp_path / "package.json").write_text('{"name": "vk", "version": "0.4.9"}\n', encoding="utf-8")
+    assert read_local_version(tmp_path, "pyproject.toml", "project.version") == "0.4.9"
+
+    spec = GateSpec(
+        id="wsl_pytest",
+        cmd=["wsl", "-d", "Ubuntu", "pytest", "tests"],
+        isolated_pytest_cache=True,
+        isolated_hypothesis=True,
+    )
+    ctx, cmd_exec, inj = _build_gate_runtime(spec, tmp_path, tmp_path / "tmp")
+    assert cmd_exec is not None
+    assert any(arg.startswith("cache_dir=/tmp/gatekit_pytest_") for arg in cmd_exec)
+    assert inj["HYPOTHESIS_DATABASE_DIRECTORY"].startswith("/tmp/gatekit_hyp_")

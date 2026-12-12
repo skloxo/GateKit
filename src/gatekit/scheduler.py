@@ -199,16 +199,26 @@ def _build_gate_runtime(
     if spec.cmd is not None:
         cmd_exec = [_resolve_executable(spec.cmd[0]), *spec.cmd[1:]]
 
+    is_wsl_cmd = bool(cmd_exec and Path(cmd_exec[0]).stem.lower() == "wsl")
+
     if spec.isolated_pytest_cache:
-        pytest_cache_dir = tmp_root / f"pytest_{safe_id}"
-        pytest_cache_dir.mkdir(parents=True, exist_ok=True)
-        if cmd_exec is not None:
-            cmd_exec.extend(["-o", f"cache_dir={pytest_cache_dir}"])
+        if is_wsl_cmd:
+            wsl_cache = f"/tmp/gatekit_pytest_{safe_id}_{os.getpid()}"
+            if cmd_exec is not None:
+                cmd_exec.extend(["-o", f"cache_dir={wsl_cache}"])
+        else:
+            pytest_cache_dir = tmp_root / f"pytest_{safe_id}"
+            pytest_cache_dir.mkdir(parents=True, exist_ok=True)
+            if cmd_exec is not None:
+                cmd_exec.extend(["-o", f"cache_dir={pytest_cache_dir}"])
 
     if spec.isolated_hypothesis:
-        hypothesis_dir = tmp_root / f"hyp_{safe_id}"
-        hypothesis_dir.mkdir(parents=True, exist_ok=True)
-        injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = str(hypothesis_dir)
+        if is_wsl_cmd:
+            injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = f"/tmp/gatekit_hyp_{safe_id}_{os.getpid()}"
+        else:
+            hypothesis_dir = tmp_root / f"hyp_{safe_id}"
+            hypothesis_dir.mkdir(parents=True, exist_ok=True)
+            injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = str(hypothesis_dir)
 
     full_env = os.environ.copy()
     full_env.setdefault("PYTHONUTF8", "1")

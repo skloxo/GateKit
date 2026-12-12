@@ -404,6 +404,56 @@ def _count_commits_ahead(repo_root: Path, base_ref: str) -> int:
     return 0
 
 
+def discover_projects_json(
+    projects_json_path: str | Path | None = None,
+    *,
+    start_dir: str | Path | None = None,
+) -> Path:
+    """Resolve projects.json via: explicit arg -> GATEKIT_PROJECTS -> upward .agents/gatekit/projects.json -> ~/.config/gatekit/projects.json."""
+    if projects_json_path is not None:
+        return Path(projects_json_path).resolve()
+
+    env_path = os.environ.get("GATEKIT_PROJECTS", "").strip()
+    if env_path:
+        p = Path(env_path).expanduser().resolve()
+        if p.is_file():
+            return p
+
+    cur = Path(start_dir).resolve() if start_dir is not None else Path.cwd().resolve()
+    for _ in range(10):
+        for rel in (Path(".agents") / "gatekit" / "projects.json", Path("projects.json")):
+            cand = cur / rel
+            if cand.is_file():
+                return cand
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+    user_cfg = Path.home() / ".config" / "gatekit" / "projects.json"
+    if user_cfg.is_file():
+        return user_cfg
+
+    pkg_fallback = Path(__file__).resolve().parent / "projects.json"
+    if pkg_fallback.is_file():
+        return pkg_fallback
+
+    raise FileNotFoundError(
+        "projects.json not found (checked --projects, $GATEKIT_PROJECTS, "
+        "upward .agents/gatekit/projects.json, and ~/.config/gatekit/projects.json)"
+    )
+
+
+def _infer_workspace_root(cfg_path: Path, data: dict[str, Any], workspace_root: str | Path | None) -> Path:
+    if workspace_root is not None:
+        return Path(workspace_root).resolve()
+    if data.get("workspace_root"):
+        raw_ws = Path(str(data["workspace_root"])).expanduser()
+        return raw_ws.resolve() if raw_ws.is_absolute() else (cfg_path.parent / raw_ws).resolve()
+    if cfg_path.parent.name == "gatekit" and cfg_path.parent.parent.name == ".agents":
+        return cfg_path.parents[2].resolve()
+    return cfg_path.parent.resolve()
+
+
 def drift_watch(
     projects_json_path: str | Path | None = None,
     *,
@@ -411,21 +461,10 @@ def drift_watch(
     workspace_root: str | Path | None = None,
 ) -> DriftReport:
     """Inspect all registered projects in projects.json and report unreleased changes / drift."""
-    cfg_path = (
-        Path(projects_json_path).resolve()
-        if projects_json_path is not None
-        else (Path(__file__).resolve().parent / "projects.json")
-    )
+    cfg_path = discover_projects_json(projects_json_path)
     data = json.loads(cfg_path.read_text(encoding="utf-8"))
     projects = data.get("projects", [])
-
-    if workspace_root is not None:
-        ws_root = Path(workspace_root).resolve()
-    elif data.get("workspace_root"):
-        ws_root = Path(str(data["workspace_root"])).resolve()
-    else:
-        # Default: Workspace/.agents/gatekit/projects.json -> parents[2] == Workspace
-        ws_root = Path(__file__).resolve().parents[2]
+    ws_root = _infer_workspace_root(cfg_path, data, workspace_root)
 
     entries: list[ProjectDriftEntry] = []
 
@@ -442,7 +481,7 @@ def drift_watch(
                     name=name,
                     path=str(repo_path),
                     status="missing_repo",
-                    has_drift=False,
+                    has_drift=True,
                     note="repository directory not found",
                 )
             )

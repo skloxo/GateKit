@@ -284,6 +284,8 @@ def read_local_version(
         except json.JSONDecodeError:
             return None
     if suffix == ".toml":
+        val: Any = None
+        is_dynamic = False
         try:
             import tomllib  # Python 3.11+
 
@@ -291,10 +293,33 @@ def read_local_version(
             val = extract_nested_field(data, version_field)
             if val is None and "project" in data and isinstance(data["project"], dict):
                 val = data["project"].get("version")
-            return normalize_version(str(val)) if val is not None else None
+                dyn = data["project"].get("dynamic") or []
+                is_dynamic = isinstance(dyn, list) and "version" in dyn
         except Exception:
             m = re.search(r'^\s*version\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
-            return normalize_version(m.group(1)) if m else None
+            if m:
+                val = m.group(1)
+            is_dynamic = bool(re.search(r"dynamic\s*=\s*\[[^\]]*['\"]version['\"]", text))
+
+        if val is not None:
+            return normalize_version(str(val))
+        if is_dynamic:
+            # Fallback 1: package.json in repo root
+            pkg = root / "package.json"
+            if pkg.is_file():
+                try:
+                    pkg_ver = json.loads(pkg.read_text(encoding="utf-8")).get("version")
+                    if pkg_ver:
+                        return normalize_version(str(pkg_ver))
+                except Exception:
+                    pass
+            # Fallback 2: latest reachable git tag
+            from .diff_classifier import discover_latest_tag
+
+            tag = discover_latest_tag(root)
+            if tag:
+                return normalize_version(tag)
+        return None
 
     first_line = text.splitlines()[0].strip()
     return normalize_version(first_line)
