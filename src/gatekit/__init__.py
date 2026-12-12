@@ -27,6 +27,11 @@ from .diff_classifier import (
     normalize_rel_path,
     select_gates_for_classification,
 )
+from .hook_installer import (
+    HookInstallResult,
+    install_antigravity_hook,
+    uninstall_antigravity_hook,
+)
 from .manifest import (
     DEFAULT_MANIFEST_NAME,
     ManifestError,
@@ -129,4 +134,7 @@ __all__ = [
     "detect_project_stack",
     "build_manifest_template",
     "scaffold_project",
+    "HookInstallResult",
+    "install_antigravity_hook",
+    "uninstall_antigravity_hook",
 ]

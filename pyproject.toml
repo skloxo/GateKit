@@ -17,4 +17,4 @@ gatekit = "gatekit.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-gatekit = ["schema/*.json"]
+gatekit = ["schema/*.json", "hooks/*.py"]

@@ -10,6 +10,7 @@ from typing import Any
 
 from .audit_gates import run_project_audits
 from .diff_classifier import classify_repo, select_gates_for_classification
+from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
 from .manifest import ManifestError, load_manifest, read_local_version
 from .release_guard import drift_watch, verify_release_readiness
 from .scaffold import scaffold_project
@@ -236,6 +237,19 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_hook(args: argparse.Namespace) -> int:
+    if args.hook_action == "install":
+        res = install_antigravity_hook(gemini_config_dir=args.config_dir)
+    else:
+        res = uninstall_antigravity_hook(gemini_config_dir=args.config_dir)
+    if args.json:
+        print(json.dumps(res.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        tag = "PASS" if res.dry_run_passed else "FAIL"
+        print(f">>> GateKit Hook [{res.action}] [{tag}] {res.plugin_dir} ({res.message})")
+    return 0 if res.dry_run_passed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gatekit",
@@ -301,6 +315,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_in.add_argument("--dry-run", action="store_true", help="Preview files without writing")
     p_in.add_argument("--json", action="store_true", help="Emit JSON output")
     p_in.set_defaults(func=_cmd_init)
+
+    # hook (Antigravity PostToolUse + PreInvocation installer)
+    p_hk = sub.add_parser("hook", help="Install or uninstall GateKit Fail-Open Antigravity AST guard hook")
+    p_hk.add_argument("hook_action", choices=["install", "uninstall"], help="Install or uninstall hook plugin")
+    p_hk.add_argument("--config-dir", default=None, help="Override Antigravity config dir (default: ~/.gemini/config)")
+    p_hk.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_hk.set_defaults(func=_cmd_hook)
 
     return parser
 
