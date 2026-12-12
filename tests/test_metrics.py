@@ -88,3 +88,26 @@ def test_compute_stats_and_cli_stats_json(tmp_path: Path, capsys, monkeypatch):
     assert rc2 == 0
     text_out = capsys.readouterr().out
     assert "Overall: runs=4 pass=3 (75.0%)" in text_out
+
+
+def test_record_metric_concurrent_appends_intact(tmp_path: Path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+
+    def _write_one(idx: int) -> None:
+        record_metric(
+            command="verify",
+            project=f"proj_{idx % 3}",
+            mode="auto",
+            passed=True,
+            duration_s=0.1 * idx,
+            metrics_path=mpath,
+        )
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(_write_one, range(20)))
+
+    rows = load_metrics(mpath)
+    assert len(rows) == 20

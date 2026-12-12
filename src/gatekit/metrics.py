@@ -5,9 +5,56 @@ from __future__ import annotations
 import json
 import math
 import os
+import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    msvcrt = None  # type: ignore[assignment]
+
+
+@contextmanager
+def _locked_append_handle(target: Path) -> Iterator[Any]:
+    """Open target in append mode with best-effort cross-platform file locking."""
+    with target.open("a", encoding="utf-8") as fh:
+        locked_win = False
+        locked_posix = False
+        try:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                locked_posix = True
+            elif msvcrt is not None:
+                for _ in range(10):
+                    try:
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        locked_win = True
+                        break
+                    except OSError:
+                        time.sleep(0.005)
+                fh.seek(0, os.SEEK_END)
+            yield fh
+        finally:
+            if locked_posix and fcntl is not None:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            elif locked_win and msvcrt is not None:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
 
 
 def resolve_metrics_path(metrics_path: str | Path | None = None) -> Path:
@@ -57,7 +104,7 @@ def record_metric(
         entry["heavy_duration_s"] = round(float(heavy_duration_s), 3)
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("a", encoding="utf-8") as fh:
+        with _locked_append_handle(target) as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return target
     except Exception:

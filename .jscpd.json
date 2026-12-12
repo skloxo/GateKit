@@ -1,0 +1,17 @@
+{
+  "threshold": 5,
+  "minLines": 8,
+  "minTokens": 60,
+  "reporters": [
+    "console"
+  ],
+  "path": [
+    "src"
+  ],
+  "ignore": [
+    "**/__pycache__/**",
+    "**/.venv/**",
+    "**/tests/**",
+    "**/*.pyc"
+  ]
+}
