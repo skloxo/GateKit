@@ -148,7 +148,11 @@ def install_antigravity_hook(
         "then proactively file a structured task card into the GateKit backlog (see the `gatekit-ops` skill for project routing).\n"
         "3. Always include 4 traceback fields in the card note: "
         "`【触发场景】` (repo + command + duration), `【实际现象】` (exact output/error), "
-        "`【根因判断】` (verified fact vs hypothesis), and `【建议方向】` (minimal fix or enhancement).\n",
+        "`【根因判断】` (verified fact vs hypothesis), and `【建议方向】` (minimal fix or enhancement).\n"
+        "4. **Mandatory Diff-Check (差集必双建卡)**: Whenever manual checks (`tsc`, `vitest`, `vite build`, `pytest`, etc.) "
+        "and `gatekit` disagree (manual fails while `gatekit` passes = missed issue, or `gatekit` fails on valid code = false positive), "
+        "perform dual-attribution before finishing: handle the repo-level issue AND file a GateKit backlog card "
+        "(strictly in the GateKit project specified by `gatekit-ops`, never in an unrelated ops project).\n",
         encoding="utf-8",
     )
 
