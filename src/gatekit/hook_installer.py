@@ -152,7 +152,10 @@ def install_antigravity_hook(
         "4. **Mandatory Diff-Check (差集必双建卡)**: Whenever manual checks (`tsc`, `vitest`, `vite build`, `pytest`, etc.) "
         "and `gatekit` disagree (manual fails while `gatekit` passes = missed issue, or `gatekit` fails on valid code = false positive), "
         "perform dual-attribution before finishing: handle the repo-level issue AND file a GateKit backlog card "
-        "(strictly in the GateKit project specified by `gatekit-ops`, never in an unrelated ops project).\n",
+        "(strictly in the GateKit project specified by `gatekit-ops`, never in an unrelated ops project).\n"
+        "5. **Repo-vs-Engine Boundary Triage (提单边界分流)**: Before filing a GateKit card, verify ownership: "
+        "single-repo test commands, domain globs, or ignore paths belong in that repo's own `gate_manifest.json` and backlog; "
+        "only cross-project engine bugs, generic `init` stack detection, or reusable builtin gates belong in the GateKit backlog.\n",
         encoding="utf-8",
     )
 

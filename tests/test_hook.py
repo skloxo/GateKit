@@ -87,6 +87,7 @@ def test_hook_installer_symmetric_install_and_uninstall(tmp_path: Path, capsys):
     assert (plugin_dir / "rules" / "AGENTS.md").is_file()
     rules_txt = (plugin_dir / "rules" / "AGENTS.md").read_text(encoding="utf-8")
     assert "Mandatory Diff-Check" in rules_txt
+    assert "Repo-vs-Engine Boundary Triage" in rules_txt
     assert "O4-KR1" not in rules_txt
 
     cfg_after = json.loads((cfg_dir / "config.json").read_text(encoding="utf-8"))
