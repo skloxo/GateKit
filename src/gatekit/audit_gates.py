@@ -321,6 +321,65 @@ def run_jscpd_gate(
 AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd"})
 
 
+def run_shared_registry_gate(
+    project_root: Path,
+    manifest: dict[str, Any] | None,
+) -> AuditGateResult:
+    """Check repo files against declarative shared_registry anti-handroll patterns."""
+    import re
+    from .git_utils import match_any_glob, normalize_rel_path
+
+    t0 = time.perf_counter()
+    registry = (manifest or {}).get("shared_registry") or []
+    if not registry:
+        return AuditGateResult(gate="shared_registry", passed=True, skipped=True, skip_reason="no shared_registry")
+
+    root = Path(project_root).resolve()
+    skip_dirs = {".git", "node_modules", "dist", "build", ".venv", "__pycache__", ".pytest_cache"}
+    compiled = [
+        (
+            item,
+            [re.compile(p) for p in item["forbid_patterns"]],
+            normalize_rel_path(item["component"]),
+            [normalize_rel_path(e) for e in item.get("exclude", [])],
+        )
+        for item in registry
+    ]
+    details: list[str] = []
+    hits = 0
+    for fpath in root.rglob("*"):
+        if not fpath.is_file() or any(part in skip_dirs for part in fpath.parts):
+            continue
+        rel = normalize_rel_path(str(fpath.relative_to(root)))
+        text: str | None = None
+        for item, regexes, comp_rel, excludes in compiled:
+            if rel == comp_rel or (excludes and match_any_glob(rel, excludes)):
+                continue
+            if not match_any_glob(rel, item.get("paths", ["**/*"])):
+                continue
+            if text is None:
+                try:
+                    text = fpath.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    break
+            for ln_no, line in enumerate(text.splitlines(), 1):
+                if any(rx.search(line) for rx in regexes):
+                    hits += 1
+                    if len(details) < 15:
+                        details.append(f"[{item['id']}] {rel}:{ln_no} -> reuse {item['component']} ({item['message']})")
+                    break
+
+    dt = round(time.perf_counter() - t0, 3)
+    return AuditGateResult(
+        gate="shared_registry",
+        passed=hits == 0,
+        errors=hits,
+        duration_s=dt,
+        summary="clean" if hits == 0 else f"violations={hits}",
+        details=details,
+    )
+
+
 def run_project_audits(
     project_root: Path,
     *,
@@ -384,4 +443,6 @@ def run_project_audits(
         results.append(run_knip_gate(project_root, strict=strict))
     if include_jscpd and "jscpd" not in seen_types:
         results.append(run_jscpd_gate(project_root, strict=strict))
+    if manifest and manifest.get("shared_registry"):
+        results.append(run_shared_registry_gate(project_root, manifest))
     return results

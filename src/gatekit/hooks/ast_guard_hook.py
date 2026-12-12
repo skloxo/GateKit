@@ -7,9 +7,11 @@ Runs under `python -X utf8 -E -s -S` (stdlib-only, ~40ms cold start):
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -87,16 +89,60 @@ def _extract_edited_path(payload: dict[str, Any]) -> Path | None:
     return None
 
 
-def _find_sgconfig(target_file: Path, max_depth: int = 10) -> Path | None:
+def _find_upward(target_file: Path, filename: str, max_depth: int = 10) -> Path | None:
     cur = target_file.parent
     for _ in range(max_depth):
-        cand = cur / "sgconfig.yml"
+        cand = cur / filename
         if cand.is_file():
             return cand
         if cur.parent == cur:
             break
         cur = cur.parent
     return None
+
+
+def _find_sgconfig(target_file: Path, max_depth: int = 10) -> Path | None:
+    return _find_upward(target_file, "sgconfig.yml", max_depth=max_depth)
+
+
+def _check_shared_registry(target: Path) -> list[str]:
+    """Check a single edited file against gate_manifest.json shared_registry (stdlib-only)."""
+    manifest_path = _find_upward(target, "gate_manifest.json")
+    if manifest_path is None:
+        return []
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        registry = data.get("shared_registry") or []
+        if not isinstance(registry, list) or not registry:
+            return []
+        rel = target.relative_to(manifest_path.parent).as_posix()
+        lines = target.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except Exception:
+        return []
+
+    hits: list[str] = []
+    for entry in registry:
+        if not isinstance(entry, dict):
+            continue
+        comp = str(entry.get("component") or "").strip().replace("\\", "/").lstrip("./")
+        patterns = entry.get("forbid_patterns") or []
+        if not comp or rel == comp or not isinstance(patterns, list):
+            continue
+        excludes = [str(e).replace("\\", "/").lstrip("./") for e in (entry.get("exclude") or [])]
+        if any(fnmatch.fnmatch(rel, ex) for ex in excludes):
+            continue
+        paths = entry.get("paths") or ["**/*"]
+        if not any(fnmatch.fnmatch(rel, str(p).lstrip("./")) or str(p) == "**/*" for p in paths):
+            continue
+        rid = str(entry.get("id") or Path(comp).stem)
+        msg = str(entry.get("message") or f"Reuse {comp}")
+        for ln_no, ln in enumerate(lines, 1):
+            if any(re.search(str(p), ln) for p in patterns):
+                hits.append(f"[{rid}] {target.name}:{ln_no} -> reuse {comp} ({msg})")
+                break
+        if len(hits) >= MAX_FINDINGS:
+            break
+    return hits
 
 
 def _find_ast_grep() -> Path | None:
@@ -141,41 +187,47 @@ def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
     target = _extract_edited_path(payload)
     if target is None or not target.is_file() or target.suffix.lower() not in CODE_SUFFIXES:
         return {}
-    cfg = _find_sgconfig(target.resolve())
-    if cfg is None:
-        return {}
-    sg = _find_ast_grep()
-    if sg is None:
-        return {}
-
-    t0 = time.perf_counter()
-    res = subprocess.run(
-        [str(sg), "scan", "-c", str(cfg), "--json=compact", str(target.resolve())],
-        cwd=str(cfg.parent),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=2.0,
-    )
-    dt = time.perf_counter() - t0
-    items = json.loads(res.stdout) if res.stdout.strip().startswith("[") else []
+    resolved = target.resolve()
     errs: list[str] = []
-    for it in items:
-        if str(it.get("severity", "error")).lower() != "error":
-            continue
-        ln = int(it.get("range", {}).get("start", {}).get("line", 0)) + 1
-        rule_id = str(it.get("ruleId") or "rule")
-        msg = str(it.get("message") or "").strip().splitlines()[0] if it.get("message") else ""
-        errs.append(f"[{rule_id}] {target.name}:{ln} -> {msg}")
-        if len(errs) >= MAX_FINDINGS:
-            break
 
-    _record_hook_metric(cfg.parent.name, passed=(len(errs) == 0), errors_count=len(errs), duration_s=dt)
+    cfg = _find_sgconfig(resolved)
+    sg = _find_ast_grep() if cfg is not None else None
+    if cfg is not None and sg is not None:
+        t0 = time.perf_counter()
+        res = subprocess.run(
+            [str(sg), "scan", "-c", str(cfg), "--json=compact", str(resolved)],
+            cwd=str(cfg.parent),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=2.0,
+        )
+        dt = time.perf_counter() - t0
+        items = json.loads(res.stdout) if res.stdout.strip().startswith("[") else []
+        for it in items:
+            if str(it.get("severity", "error")).lower() != "error":
+                continue
+            ln = int(it.get("range", {}).get("start", {}).get("line", 0)) + 1
+            rule_id = str(it.get("ruleId") or "rule")
+            msg = str(it.get("message") or "").strip().splitlines()[0] if it.get("message") else ""
+            errs.append(f"[{rule_id}] {target.name}:{ln} -> {msg}")
+            if len(errs) >= MAX_FINDINGS:
+                break
+        _record_hook_metric(cfg.parent.name, passed=(len(errs) == 0), errors_count=len(errs), duration_s=dt)
+
+    if len(errs) < MAX_FINDINGS:
+        for hit in _check_shared_registry(resolved):
+            errs.append(hit)
+            if len(errs) >= MAX_FINDINGS:
+                break
+
+    if cfg is None and not errs:
+        return {}
 
     state_path = _session_state_path(payload)
     state = _read_json_safe(state_path)
-    key = str(target.resolve())
+    key = str(resolved)
     if errs:
         state[key] = errs
         _atomic_write_json(state_path, state)

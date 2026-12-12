@@ -240,7 +240,47 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
         "gates": gates,
         "artifact_freshness": merged_freshness,
         "release": release,
+        "shared_registry": _normalize_shared_registry(data.get("shared_registry")),
     }
+
+
+def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
+    import re
+
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ManifestError("shared_registry must be a list")
+    items: list[dict[str, Any]] = []
+    for idx, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise ManifestError(f"shared_registry[{idx}] must be an object")
+        comp = entry.get("component")
+        if not isinstance(comp, str) or not comp.strip():
+            raise ManifestError(f"shared_registry[{idx}].component must be a non-empty string")
+        patterns = entry.get("forbid_patterns")
+        if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) and p for p in patterns):
+            raise ManifestError(f"shared_registry[{idx}].forbid_patterns must be a non-empty list of regex strings")
+        for p in patterns:
+            try:
+                re.compile(p)
+            except re.error as exc:
+                raise ManifestError(f"shared_registry[{idx}].forbid_patterns invalid regex {p!r}: {exc}") from exc
+        paths = entry.get("paths", ["**/*"])
+        exclude = entry.get("exclude", [])
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise ManifestError(f"shared_registry[{idx}].paths must be a list of strings")
+        if not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude):
+            raise ManifestError(f"shared_registry[{idx}].exclude must be a list of strings")
+        items.append({
+            "id": str(entry.get("id") or Path(comp.strip()).stem),
+            "component": comp.strip().replace("\\", "/"),
+            "forbid_patterns": list(patterns),
+            "paths": list(paths),
+            "exclude": [e.replace("\\", "/") for e in exclude],
+            "message": str(entry.get("message") or f"Reuse shared component {comp.strip()}"),
+        })
+    return items
 
 
 def load_manifest(
