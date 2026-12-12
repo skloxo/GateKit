@@ -351,9 +351,7 @@ def test_git_safe_directory_flags_and_doctor_warning(tmp_path: Path, monkeypatch
             return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="fatal: detected dubious ownership in repository")
         return subprocess.CompletedProcess(cmd, 0, stdout=b"" if not kwargs.get("text") else "", stderr=b"" if not kwargs.get("text") else "")
 
-    monkeypatch.setattr("gatekit.diff_classifier.subprocess.run", fake_run)
-    monkeypatch.setattr("gatekit.release_guard.subprocess.run", fake_run)
-    monkeypatch.setattr("gatekit.stamp.subprocess.run", fake_run)
+    monkeypatch.setattr("gatekit.git_utils.subprocess.run", fake_run)
     monkeypatch.setattr("gatekit.doctor.subprocess.run", fake_run)
 
     dc_git(tmp_path, ["status"])

@@ -2,121 +2,18 @@
 
 from __future__ import annotations
 
-import functools
-import os
-import re
-import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .git_utils import (
+    find_git_executable,
+    match_any_glob,
+    match_glob,
+    normalize_rel_path,
+    run_git as _run_git,
+)
 from .manifest import load_manifest
-
-
-@functools.lru_cache(maxsize=1)
-def find_git_executable() -> str:
-    """Resolve git binary from PATH, with Windows fallback for standard/portable Git installs."""
-    override = os.environ.get("GATEKIT_GIT_BIN")
-    if override and Path(override).is_file():
-        return override
-    found = shutil.which("git")
-    if found:
-        return found
-    if os.name == "nt":
-        candidates: list[Path] = [
-            Path(r"C:\Program Files\Git\cmd\git.exe"),
-            Path(r"C:\Program Files (x86)\Git\cmd\git.exe"),
-            Path.home() / "AppData" / "Local" / "Programs" / "Git" / "cmd" / "git.exe",
-        ]
-        wb_versions = Path(r"C:\Program Files\WorkBuddy\versions")
-        if wb_versions.is_dir():
-            for ver_dir in sorted(wb_versions.iterdir(), reverse=True):
-                candidates.append(ver_dir / "resources" / "vendor" / "PortableGit" / "cmd" / "git.exe")
-        for cand in candidates:
-            if cand.is_file():
-                return str(cand)
-    return "git"
-
-
-def normalize_rel_path(path: str) -> str:
-    """Normalize Windows/POSIX relative paths to clean forward-slash paths."""
-    norm = path.strip().replace("\\", "/")
-    while norm.startswith("./"):
-        norm = norm[2:]
-    return norm.lstrip("/")
-
-
-@functools.lru_cache(maxsize=1024)
-def _compile_glob(pattern: str) -> re.Pattern[str]:
-    """Compile a POSIX glob with true `**` multi-directory support to a regex."""
-    pat = normalize_rel_path(pattern)
-    i = 0
-    n = len(pat)
-    out: list[str] = [r"\A"]
-    while i < n:
-        if pat[i : i + 3] == "**/":
-            out.append("(?:.+/)?")
-            i += 3
-        elif pat[i : i + 2] == "**":
-            out.append(".*")
-            i += 2
-        elif pat[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pat[i] == "?":
-            out.append("[^/]")
-            i += 1
-        elif pat[i] == "[":
-            j = i + 1
-            if j < n and pat[j] in ("!", "^"):
-                j += 1
-            if j < n and pat[j] == "]":
-                j += 1
-            while j < n and pat[j] != "]":
-                j += 1
-            if j >= n:
-                out.append(r"\[")
-                i += 1
-            else:
-                stuff = pat[i + 1 : j].replace("\\", "\\\\")
-                if stuff.startswith("!"):
-                    stuff = "^" + stuff[1:]
-                elif stuff.startswith("^"):
-                    stuff = "\\" + stuff
-                out.append(f"[{stuff}]")
-                i = j + 1
-        else:
-            out.append(re.escape(pat[i]))
-            i += 1
-    out.append(r"\Z")
-    return re.compile("".join(out))
-
-
-def match_glob(path: str, pattern: str) -> bool:
-    """Match a relative path against a POSIX glob pattern (normalizing backslashes)."""
-    norm_path = normalize_rel_path(path)
-    if not norm_path:
-        return False
-    return _compile_glob(pattern).match(norm_path) is not None
-
-
-def match_any_glob(path: str, patterns: list[str]) -> bool:
-    """Return True if path matches any glob pattern in patterns."""
-    norm_path = normalize_rel_path(path)
-    return any(_compile_glob(p).match(norm_path) is not None for p in patterns)
-
-
-def _run_git(repo_root: Path, args: list[str], timeout_s: float = 15.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [find_git_executable(), "-c", "core.quotepath=false", "-c", "safe.directory=*", *args],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout_s,
-    )
 
 
 def discover_latest_tag(repo_root: str | Path, tag_prefix: str = "v") -> str | None:

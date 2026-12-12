@@ -115,23 +115,14 @@ __version__ = _resolve_version()
 
 def get_version_info() -> str:
     """Return GateKit semantic version + git short SHA (when running from editable repo)."""
-    import subprocess
     from pathlib import Path
+    from .git_utils import rev_parse_short
 
     repo_root = Path(__file__).resolve().parents[2]
     if (repo_root / ".git").exists():
-        try:
-            res = subprocess.run(
-                [find_git_executable(), "-c", "safe.directory=*", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
-            sha = res.stdout.strip()
-            if res.returncode == 0 and sha:
-                return f"{__version__} ({sha})"
-        except Exception:
-            pass
+        sha = rev_parse_short(repo_root)
+        if sha:
+            return f"{__version__} ({sha})"
     return __version__
 
 __all__ = [

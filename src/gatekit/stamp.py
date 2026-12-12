@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -13,19 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .diff_classifier import find_git_executable, normalize_rel_path
+from .git_utils import normalize_rel_path, run_git_bytes as _run_git_bytes
 from .manifest import normalize_version
 
 DEFAULT_SUMMARY_PATH = "reports/summary.json"
-
-
-def _run_git_bytes(repo_root: Path, args: list[str], timeout_s: float = 20.0) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        [find_git_executable(), "-c", "core.quotepath=false", "-c", "safe.directory=*", *args],
-        cwd=str(repo_root),
-        capture_output=True,
-        timeout=timeout_s,
-    )
 
 
 def _should_ignore_path(rel_path: str, ignore_norm: set[str]) -> bool:

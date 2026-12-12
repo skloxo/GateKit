@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -16,10 +15,10 @@ from .diff_classifier import (
     classify_repo,
     collect_changeset,
     discover_latest_tag,
-    find_git_executable,
     match_any_glob,
     normalize_rel_path,
 )
+from .git_utils import find_git_executable, run_git as _run_git
 from .manifest import (
     DEFAULT_MANIFEST_NAME,
     extract_nested_field,
@@ -35,18 +34,6 @@ from .stamp import (
 )
 
 SKIP_WALK_DIRS = frozenset({".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", "dist"})
-
-
-def _run_git(repo_root: Path, args: list[str], timeout_s: float = 15.0) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [find_git_executable(), "-c", "core.quotepath=false", "-c", "safe.directory=*", *args],
-        cwd=str(repo_root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout_s,
-    )
 
 
 def fetch_live_version(
