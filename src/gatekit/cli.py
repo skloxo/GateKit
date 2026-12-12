@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from .diff_classifier import classify_repo, select_gates_for_classification
 from .doctor import run_doctor
 from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
 from .manifest import ManifestError, load_manifest, read_local_version
+from .metrics import compute_stats, format_stats_text, load_metrics, record_metric
 from .release_guard import drift_watch, verify_release_readiness
 from .scaffold import scaffold_project
 from .scheduler import run_gates_parallel
@@ -139,6 +141,24 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     except Exception as exc:
         print(f"[WARN] Could not write QA stamp: {exc}", file=sys.stderr)
 
+    static_dur = max((r.duration_s for r in sched.results if r.tier == "static" and not r.skipped), default=0.0)
+    heavy_dur = max((r.duration_s for r in sched.results if r.tier == "heavy" and not r.skipped), default=0.0)
+    skipped_n = len(sched.skipped_gates())
+    failed_n = len(sched.failed_gates())
+    record_metric(
+        command="verify",
+        project=proj["name"],
+        mode=mode,
+        passed=sched.all_passed,
+        duration_s=sched.total_duration_s,
+        static_duration_s=static_dur,
+        heavy_duration_s=heavy_dur,
+        gates_total=len(sched.results),
+        gates_passed=len(sched.results) - failed_n - skipped_n,
+        gates_failed=failed_n,
+        gates_skipped=skipped_n,
+    )
+
     if args.json:
         payload = {
             "mode": mode,
@@ -175,6 +195,7 @@ def _cmd_release_check(args: argparse.Namespace) -> int:
         print(f"[FAIL] {exc}", file=sys.stderr)
         return 1
 
+    t0 = time.perf_counter()
     res = verify_release_readiness(
         repo,
         manifest,
@@ -182,6 +203,15 @@ def _cmd_release_check(args: argparse.Namespace) -> int:
         allow_dirty=bool(args.allow_dirty),
         offline_ok=bool(args.offline_ok),
         skip_stamp_check=bool(args.skip_stamp_check),
+    )
+    dt = time.perf_counter() - t0
+    rel_mode = res.classification.mode if res.classification else ("docs_only" if args.docs_only else "-")
+    record_metric(
+        command="release-check",
+        project=manifest["project"]["name"],
+        mode=rel_mode,
+        passed=res.ok,
+        duration_s=dt,
     )
 
     if args.json:
@@ -241,6 +271,20 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         strict=bool(args.strict),
     )
     all_ok = all(r.passed for r in results)
+    au_skipped = sum(1 for r in results if r.skipped)
+    au_failed = sum(1 for r in results if not r.passed and not r.skipped)
+    au_total = len(results)
+    record_metric(
+        command="audit",
+        project=manifest["project"]["name"] if manifest else repo.name,
+        mode="strict" if args.strict else "default",
+        passed=all_ok,
+        duration_s=sum(r.duration_s for r in results if not r.skipped),
+        gates_total=au_total,
+        gates_passed=au_total - au_failed - au_skipped,
+        gates_failed=au_failed,
+        gates_skipped=au_skipped,
+    )
     if args.json:
         print(json.dumps({"passed": all_ok, "gates": [r.to_dict() for r in results]}, ensure_ascii=False, indent=2))
     else:
@@ -301,6 +345,16 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         print(rep.format_text())
     passed = rep.strict_ok if args.strict else rep.ok
     return 0 if passed else 1
+
+
+def _cmd_stats(args: argparse.Namespace) -> int:
+    records = load_metrics(args.metrics_path, project=args.project, days=args.days)
+    stats = compute_stats(records, metrics_path=args.metrics_path)
+    if args.json:
+        print(json.dumps(stats, ensure_ascii=False, indent=2))
+    else:
+        print(format_stats_text(stats))
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -389,6 +443,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc.add_argument("--strict", action="store_true", help="Exit 1 if any optional dependency is missing")
     p_doc.add_argument("--json", action="store_true", help="Emit JSON output")
     p_doc.set_defaults(func=_cmd_doctor)
+
+    # stats (local telemetry summary)
+    p_st = sub.add_parser("stats", help="Summarize local GateKit telemetry (P50/P95 latency & pass rate)")
+    p_st.add_argument("--project", default=None, help="Filter by project name")
+    p_st.add_argument("--days", type=int, default=None, help="Filter to last N days")
+    p_st.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
+    p_st.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_st.set_defaults(func=_cmd_stats)
 
     return parser
 

@@ -1,0 +1,184 @@
+"""Local anonymized execution telemetry and `gatekit stats` aggregation."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+
+def resolve_metrics_path(metrics_path: str | Path | None = None) -> Path:
+    """Resolve the local JSONL telemetry path (never inside a project repo)."""
+    if metrics_path is not None:
+        return Path(metrics_path).expanduser()
+    env_path = os.environ.get("GATEKIT_METRICS_PATH", "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    return Path.home() / ".gemini" / "gatekit" / "metrics.jsonl"
+
+
+def record_metric(
+    *,
+    command: str,
+    project: str,
+    passed: bool,
+    duration_s: float,
+    mode: str = "",
+    static_duration_s: float | None = None,
+    heavy_duration_s: float | None = None,
+    gates_total: int = 0,
+    gates_passed: int = 0,
+    gates_failed: int = 0,
+    gates_skipped: int = 0,
+    metrics_path: str | Path | None = None,
+) -> Path | None:
+    """Append one anonymized execution record to local JSONL (fail-open)."""
+    if os.environ.get("GATEKIT_DISABLE_METRICS", "").strip() in {"1", "true", "yes"}:
+        return None
+    target = resolve_metrics_path(metrics_path)
+    entry: dict[str, Any] = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "command": command,
+        "project": project or "unknown",
+        "mode": mode or "-",
+        "passed": bool(passed),
+        "duration_s": round(float(duration_s), 3),
+        "gates_total": int(gates_total),
+        "gates_passed": int(gates_passed),
+        "gates_failed": int(gates_failed),
+        "gates_skipped": int(gates_skipped),
+    }
+    if static_duration_s is not None:
+        entry["static_duration_s"] = round(float(static_duration_s), 3)
+    if heavy_duration_s is not None:
+        entry["heavy_duration_s"] = round(float(heavy_duration_s), 3)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return target
+    except Exception:
+        return None
+
+
+def _parse_ts(raw: str) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def load_metrics(
+    metrics_path: str | Path | None = None,
+    *,
+    project: str | None = None,
+    days: int | None = None,
+) -> list[dict[str, Any]]:
+    """Load and optionally filter telemetry records from JSONL."""
+    target = resolve_metrics_path(metrics_path)
+    if not target.is_file():
+        return []
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)) if days and days > 0 else None
+    records: list[dict[str, Any]] = []
+    for line in target.read_text(encoding="utf-8", errors="replace").splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            item = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(item, dict):
+            continue
+        if project and item.get("project") != project:
+            continue
+        if cutoff is not None:
+            ts = _parse_ts(str(item.get("ts", "")))
+            if ts is None or ts < cutoff:
+                continue
+        records.append(item)
+    return records
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = max(0, min(len(ordered) - 1, math.ceil((pct / 100.0) * len(ordered)) - 1))
+    return round(ordered[idx], 3)
+
+
+def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    total = len(rows)
+    passed_n = sum(1 for r in rows if r.get("passed") is True)
+    durations = [float(r.get("duration_s", 0.0)) for r in rows]
+    statics = [float(r["static_duration_s"]) for r in rows if r.get("static_duration_s") is not None]
+    heavies = [float(r["heavy_duration_s"]) for r in rows if r.get("heavy_duration_s") is not None]
+    return {
+        "runs": total,
+        "passed": passed_n,
+        "pass_rate": round(passed_n / total, 4) if total else 0.0,
+        "p50_duration_s": _percentile(durations, 50),
+        "p95_duration_s": _percentile(durations, 95),
+        "p50_static_s": _percentile(statics, 50) if statics else None,
+        "p50_heavy_s": _percentile(heavies, 50) if heavies else None,
+    }
+
+
+def compute_stats(
+    records: list[dict[str, Any]],
+    *,
+    metrics_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Aggregate overall and per-project P50/P95 latency and pass rate."""
+    by_proj_rows: dict[str, list[dict[str, Any]]] = {}
+    by_cmd: dict[str, int] = {}
+    for row in records:
+        proj = str(row.get("project") or "unknown")
+        cmd = str(row.get("command") or "unknown")
+        by_proj_rows.setdefault(proj, []).append(row)
+        by_cmd[cmd] = by_cmd.get(cmd, 0) + 1
+
+    overall = _summarize_group(records)
+    by_project = [
+        {"project": proj, **_summarize_group(rows)}
+        for proj, rows in sorted(by_proj_rows.items())
+    ]
+    return {
+        "metrics_path": str(resolve_metrics_path(metrics_path)),
+        "overall": overall,
+        "by_command": by_cmd,
+        "by_project": by_project,
+    }
+
+
+def format_stats_text(stats: dict[str, Any]) -> str:
+    """Format aggregated GateKit telemetry stats for terminal output."""
+    ov = stats["overall"]
+    lines = [f"=== GateKit Stats ({stats['metrics_path']}) ==="]
+    if ov["runs"] == 0:
+        lines.append("  No telemetry records found yet.")
+        return "\n".join(lines)
+    rate_pct = ov["pass_rate"] * 100.0
+    lines.append(
+        f"  Overall: runs={ov['runs']} pass={ov['passed']} ({rate_pct:.1f}%) "
+        f"P50={ov['p50_duration_s']:.2f}s P95={ov['p95_duration_s']:.2f}s"
+    )
+    if stats["by_command"]:
+        cmd_str = ", ".join(f"{k}={v}" for k, v in sorted(stats["by_command"].items()))
+        lines.append(f"  Commands: {cmd_str}")
+    for item in stats["by_project"]:
+        p_rate = item["pass_rate"] * 100.0
+        st = f" static_p50={item['p50_static_s']:.2f}s" if item["p50_static_s"] is not None else ""
+        hv = f" heavy_p50={item['p50_heavy_s']:.2f}s" if item["p50_heavy_s"] is not None else ""
+        lines.append(
+            f"  - {item['project']}: runs={item['runs']} pass={p_rate:.1f}% "
+            f"P50={item['p50_duration_s']:.2f}s P95={item['p95_duration_s']:.2f}s{st}{hv}"
+        )
+    return "\n".join(lines)
