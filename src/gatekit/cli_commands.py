@@ -170,10 +170,17 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 for line in _format_failure_log(r, verbose=bool(getattr(args, "verbose", False))):
                     print(line)
         status = "SUCCESS" if sched.all_passed else "FAILED"
+        passed_n = len(sched.results) - failed_n - skipped_n
+        stamp_fp = str((stamp_dict or {}).get("tree_fingerprint") or "-")[:8]
+        gk_tag = "PASS" if sched.all_passed else "FAIL"
         print(
             f">>> {status}: {len(sched.results)} gate(s), "
             f"{len(sched.failed_gates())} failed, {len(sched.skipped_gates())} skipped "
             f"in {sched.total_duration_s:.2f}s"
+        )
+        print(
+            f"[GK-PROOF] {proj['name']} v{local_ver or '-'} | mode={mode} | "
+            f"{gk_tag} {passed_n}/{len(sched.results)} | {sched.total_duration_s:.2f}s | stamp={stamp_fp}"
         )
     return 0 if sched.all_passed else 1
 
@@ -220,6 +227,11 @@ def _cmd_release_check(args: argparse.Namespace) -> int:
         if res.ok:
             mode = res.classification.mode if res.classification else "-"
             print(f"  [PASS] Release readiness verified (classified mode={mode})")
+        gk_tag = "PASS" if res.ok else "FAIL"
+        print(
+            f"[GK-PROOF] {proj_name} v{res.local_version or '-'} | release-check | "
+            f"{gk_tag} | base={res.base_ref or '-'}"
+        )
     return 0 if res.ok else 1
 
 

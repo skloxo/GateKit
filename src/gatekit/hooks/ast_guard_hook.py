@@ -208,7 +208,7 @@ def handle_pre_invocation(payload: dict[str, Any]) -> dict[str, Any]:
 
     if not lines:
         return {}
-    msg = "[GateKit ast-grep 即时纠偏]\n" + "\n".join(lines)
+    msg = f"[GK-HOOK] GateKit ast-grep 拦截到 {len(lines)} 处违规，请先修复再继续：\n" + "\n".join(lines)
     if len(msg) > MAX_MSG_CHARS:
         msg = msg[: MAX_MSG_CHARS - 3] + "..."
     return {"injectSteps": [{"ephemeralMessage": msg}]}

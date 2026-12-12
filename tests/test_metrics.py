@@ -153,7 +153,10 @@ def test_feedback_cli_and_hook_telemetry_in_stats(tmp_path: Path, capsys, monkey
             stderr="",
         ),
     )
-    ast_guard_hook.handle_post_tool({"toolCall": {"name": "edit_file", "arguments": {"Path": str(target_py)}}})
+    ast_guard_hook.handle_post_tool({
+        "conversationId": f"fb-{tmp_path.name}",
+        "toolCall": {"name": "edit_file", "arguments": {"Path": str(target_py)}},
+    })
 
     rc_st = cli_main(["stats", "--project", "grid", "--json"])
     assert rc_st == 0
@@ -168,3 +171,27 @@ def test_feedback_cli_and_hook_telemetry_in_stats(tmp_path: Path, capsys, monkey
     assert ov["total_fp"] == 1
     assert ov["avg_friction"] == 4.0
     assert ov["latest_note"] == "caught tsc issue"
+
+
+def test_gk_proof_receipt_and_hook_banner(tmp_path: Path, capsys):
+    from gatekit.hooks import ast_guard_hook
+
+    # 1. Verify [GK-PROOF] in verify stdout
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "proofdemo"\nversion = "0.1.0"\n', encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    cli_main(["init", "--repo", str(tmp_path), "--name", "proofdemo"])
+    capsys.readouterr()
+
+    rc = cli_main(["verify", "--repo", str(tmp_path), "--full"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "[GK-PROOF] proofdemo v0.1.0 | mode=full | PASS" in out
+
+    # 2. Verify [GK-HOOK] banner in pre-invocation
+    payload = {"conversationId": f"proof-{tmp_path.name}"}
+    sp = ast_guard_hook._session_state_path(payload)
+    ast_guard_hook._atomic_write_json(sp, {str(tmp_path / "src" / "a.py"): ["[no-raw] a.py:1 -> bad"]})
+    res = ast_guard_hook.handle_pre_invocation(payload)
+    msg = res["injectSteps"][0]["ephemeralMessage"]
+    assert "[GK-HOOK] GateKit ast-grep 拦截到 1 处违规" in msg
