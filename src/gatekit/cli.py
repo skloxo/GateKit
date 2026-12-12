@@ -29,6 +29,43 @@ def _configure_stdio() -> None:
                 pass
 
 
+def _format_failure_log(
+    r: Any,
+    *,
+    verbose: bool = False,
+    max_lines: int = 20,
+    max_chars: int = 800,
+) -> list[str]:
+    """Format stdout/stderr tail (or full output with --verbose) for a failed gate."""
+    chunks: list[str] = []
+    out = (getattr(r, "stdout", "") or "").strip()
+    err = (getattr(r, "stderr", "") or "").strip()
+    if out:
+        chunks.append(out)
+    if err:
+        chunks.append(err)
+    combined = "\n".join(chunks).strip()
+    if not combined:
+        return []
+    lines = combined.splitlines()
+    if verbose:
+        return [f"    | {line}" for line in lines]
+
+    truncated = False
+    if len(lines) > max_lines:
+        lines = lines[-max_lines:]
+        truncated = True
+    joined = "\n".join(lines)
+    if len(joined) > max_chars:
+        joined = joined[-max_chars:]
+        lines = joined.splitlines()
+        truncated = True
+    formatted = [f"    | {line}" for line in lines]
+    if truncated:
+        formatted.insert(0, "    ... (showing tail; pass --verbose for full output)")
+    return formatted
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     try:
@@ -118,6 +155,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             tag = "SKIP" if r.skipped else ("PASS" if r.passed else "FAIL")
             extra_msg = f" ({r.skip_reason or r.message})" if (r.skipped or not r.passed) else ""
             print(f"  [{tag}] {r.id} [{r.tier}] {r.duration_s:.2f}s{extra_msg}")
+            if not r.passed and not r.skipped:
+                for line in _format_failure_log(r, verbose=bool(getattr(args, "verbose", False))):
+                    print(line)
         status = "SUCCESS" if sched.all_passed else "FAILED"
         print(
             f">>> {status}: {len(sched.results)} gate(s), "
@@ -289,6 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--base-ref", default=None, help="Explicit git base ref for --auto diff")
     p_ver.add_argument("--max-workers", type=int, default=None, help="Max concurrent workers")
     p_ver.add_argument("--include-optional", action="store_true", help="Include optional e2e/perf gates")
+    p_ver.add_argument("-v", "--verbose", action="store_true", help="Print full stdout/stderr for failed gates")
     p_ver.add_argument("--json", action="store_true", help="Emit JSON output")
     p_ver.set_defaults(func=_cmd_verify)
 

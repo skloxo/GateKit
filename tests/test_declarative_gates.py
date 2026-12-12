@@ -238,3 +238,43 @@ def test_dynamic_pyproject_version_fallback_and_wsl_cache_path(tmp_path: Path):
     assert cmd_exec is not None
     assert any(arg.startswith("cache_dir=/tmp/gatekit_pytest_") for arg in cmd_exec)
     assert inj["HYPOTHESIS_DATABASE_DIRECTORY"].startswith("/tmp/gatekit_hyp_")
+
+
+def test_verify_prints_failed_gate_tail_and_verbose(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    import subprocess
+    from gatekit import find_git_executable
+
+    git = find_git_executable()
+    subprocess.run([git, "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run([git, "config", "user.email", "t@example.com"], cwd=tmp_path, check=True)
+    subprocess.run([git, "config", "user.name", "T"], cwd=tmp_path, check=True)
+
+    manifest = {
+        "schema_version": 1,
+        "project": {"name": "faildemo", "stack": "pure_python", "version_file": "pyproject.toml", "version_field": "project.version"},
+        "domains": {"backend": ["**"]},
+        "gates": [
+            {
+                "id": "fail_gate",
+                "tier": "static",
+                "domains": ["*"],
+                "cmd": ["python", "-c", "import sys; print('\\n'.join(f'line_{i}' for i in range(1, 26))); sys.exit(1)"],
+            }
+        ],
+    }
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "faildemo"\nversion = "0.1.0"\n', encoding="utf-8")
+    (tmp_path / "gate_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    rc = cli_main(["verify", "--repo", str(tmp_path), "--full"])
+    assert rc == 1
+    out_tail = capsys.readouterr().out
+    assert "showing tail; pass --verbose for full output" in out_tail
+    assert "line_25" in out_tail
+    assert "line_1\n" not in out_tail
+
+    rc_v = cli_main(["verify", "--repo", str(tmp_path), "--full", "--verbose"])
+    assert rc_v == 1
+    out_full = capsys.readouterr().out
+    assert "showing tail" not in out_full
+    assert "line_1" in out_full
+    assert "line_25" in out_full
