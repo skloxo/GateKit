@@ -88,3 +88,13 @@ def test_scaffold_generates_tsc_gate_when_tsconfig_present(tmp_path: Path):
     assert tsc_gates[0]["cwd"] == "frontend"
     assert tsc_gates[0]["cmd"] == ["npx", "--no-install", "tsc", "--noEmit"]
     assert tsc_gates[0]["domains"] == ["frontend"]
+
+
+def test_scaffold_knip_ignores_public_assets(tmp_path: Path):
+    (tmp_path / "package.json").write_text('{"name":"web","version":"1.0.0"}\n', encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "index.ts").write_text("export const x = 1;\n", encoding="utf-8")
+
+    scaffold_project(tmp_path)
+    knip_cfg = json.loads((tmp_path / "knip.json").read_text(encoding="utf-8"))
+    assert "public/**" in knip_cfg["ignore"]

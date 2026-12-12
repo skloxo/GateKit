@@ -367,3 +367,32 @@ def test_git_safe_directory_flags_and_doctor_warning(tmp_path: Path, monkeypatch
     assert len(safe_checks) == 1
     assert safe_checks[0].status == "warn"
     assert "safe.directory" in safe_checks[0].detail
+
+
+def test_run_knip_gate_folds_summary_by_type(tmp_path: Path, monkeypatch):
+    import subprocess
+    from gatekit.audit_gates import run_knip_gate
+
+    (tmp_path / "package.json").write_text('{"name":"web","version":"1.0.0"}\n', encoding="utf-8")
+    (tmp_path / "knip.json").write_text('{"ignore":["public/**"]}\n', encoding="utf-8")
+    payload = {
+        "files": ["src/dead.ts"],
+        "issues": [
+            {
+                "file": "src/a.ts",
+                "exports": [{"name": "foo"}, {"name": "bar"}],
+                "dependencies": [{"name": "unused-pkg"}],
+            }
+        ],
+    }
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout=json.dumps(payload), stderr="")
+
+    monkeypatch.setattr("gatekit.audit_gates.shutil.which", lambda name: name)
+    monkeypatch.setattr("gatekit.audit_gates.subprocess.run", fake_run)
+
+    res = run_knip_gate(tmp_path)
+    assert res.passed is False
+    assert res.errors == 4
+    assert res.summary == "files=1, exports=2, dependencies=1"

@@ -423,7 +423,7 @@ def scaffold_project(
             knip_cfg = {
                 "$schema": "https://unpkg.com/knip@5/schema.json",
                 "project": ["src/**/*.{ts,tsx,js,jsx}"],
-                "ignore": ["**/*.d.ts", "**/dist/**"],
+                "ignore": ["**/*.d.ts", "**/dist/**", "public/**"],
             }
             _write_if_allowed(
                 root,

@@ -232,31 +232,45 @@ def run_knip_gate(
     dt = round(time.perf_counter() - t0, 3)
     details: list[str] = []
     unused_count = 0
+    counts: dict[str, int] = {"files": 0, "exports": 0, "dependencies": 0, "types": 0, "duplicates": 0}
     raw_out = res.stdout.strip()
     if raw_out.startswith("{"):
         try:
             payload = json.loads(raw_out)
             unused_files = payload.get("files") or []
             issues = payload.get("issues") or []
-            unused_count = len(unused_files) + len(issues)
+            counts["files"] = len(unused_files)
             for f in unused_files[:10]:
                 details.append(f"[unused_file] {f}")
-            for iss in issues[:10]:
-                fpath = iss.get("file", "")
-                kinds = [k for k in ("dependencies", "devDependencies", "exports", "types", "duplicates") if iss.get(k)]
-                details.append(f"[issue] {fpath}: {', '.join(kinds) or 'unused'}")
+            for iss in issues:
+                exp_n = len(iss.get("exports") or []) + len(iss.get("nsExports") or [])
+                dep_n = len(iss.get("dependencies") or []) + len(iss.get("devDependencies") or [])
+                typ_n = len(iss.get("types") or []) + len(iss.get("nsTypes") or [])
+                dup_n = len(iss.get("duplicates") or [])
+                counts["exports"] += exp_n
+                counts["dependencies"] += dep_n
+                counts["types"] += typ_n
+                counts["duplicates"] += dup_n
+                if len(details) < 15:
+                    fpath = iss.get("file", "")
+                    kinds = [k for k in ("dependencies", "devDependencies", "exports", "types", "duplicates") if iss.get(k)]
+                    details.append(f"[issue] {fpath}: {', '.join(kinds) or 'unused'}")
+            folded_total = sum(counts.values())
+            unused_count = folded_total if folded_total > 0 else len(unused_files) + len(issues)
         except json.JSONDecodeError:
             pass
     ok = res.returncode == 0
     if not ok and not details:
         err_line = next((ln.strip() for ln in (res.stderr + "\n" + res.stdout).splitlines() if ln.strip()), f"exit={res.returncode}")
         details = [err_line[:240]]
+    parts = [f"{k}={v}" for k, v in counts.items() if v > 0]
+    summary = "clean" if ok else (", ".join(parts) if parts else f"unused_items={max(1, unused_count)}")
     return AuditGateResult(
         gate="knip",
         passed=ok,
         errors=0 if ok else max(1, unused_count),
         duration_s=dt,
-        summary="clean" if ok else f"unused_items={max(1, unused_count)}",
+        summary=summary,
         details=details[:15],
     )
 
