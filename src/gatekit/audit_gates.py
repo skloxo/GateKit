@@ -293,7 +293,9 @@ def run_jscpd_gate(
     )
 
 
-AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture"})
+AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract"})
+
+from .api_contract import run_api_contract_gate  # noqa: E402
 
 
 def _find_vulture_cmd() -> list[str] | None:
@@ -441,6 +443,19 @@ def run_project_audits(
                         targets=cfg.get("targets"),
                         min_confidence=int(cfg.get("min_confidence", 80)),
                         ignore_names=cfg.get("ignore_names"),
+                        strict=strict,
+                    )
+                )
+            elif bname == "api_contract":
+                results.append(
+                    run_api_contract_gate(
+                        project_root,
+                        frontend_dir=str(cfg.get("frontend_dir", "frontend/src")),
+                        api_prefix=str(cfg.get("api_prefix", "/api")),
+                        openapi_file=cfg.get("openapi_file"),
+                        openapi_cmd=cfg.get("openapi_cmd"),
+                        ignore_paths=cfg.get("ignore_paths"),
+                        strict_zombie_routes=bool(cfg.get("strict_zombie_routes", False)),
                         strict=strict,
                     )
                 )

@@ -13,7 +13,7 @@ SUPPORTED_STACKS = frozenset(
 )
 SUPPORTED_TIERS = frozenset({"static", "heavy", "e2e", "perf"})
 SUPPORTED_BUILTINS = frozenset(
-    {"code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl", "knip", "jscpd", "vulture"}
+    {"code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract"}
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
     "i18n_parity": ("primary_file", "secondary_file"),

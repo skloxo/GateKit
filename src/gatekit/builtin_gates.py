@@ -312,4 +312,18 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "api_contract":
+        from .audit_gates import run_api_contract_gate
+
+        return lambda ctx: run_api_contract_gate(
+            ctx.repo_root,
+            frontend_dir=str(cfg.get("frontend_dir", "frontend/src")),
+            api_prefix=str(cfg.get("api_prefix", "/api")),
+            openapi_file=cfg.get("openapi_file"),
+            openapi_cmd=cfg.get("openapi_cmd"),
+            ignore_paths=cfg.get("ignore_paths"),
+            strict_zombie_routes=bool(cfg.get("strict_zombie_routes", False)),
+            strict=strict,
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")
