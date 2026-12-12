@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "example-python-service",
+    "stack": "pure_python",
+    "version_file": "pyproject.toml",
+    "version_field": "project.version",
+    "tag_prefix": "v"
+  },
+  "domains": {
+    "docs_only": ["docs/**", "*.md"],
+    "backend": ["src/**", "tests/**"]
+  },
+  "full_triggers": [
+    "gate_manifest.json",
+    "pyproject.toml",
+    "requirements*.txt",
+    "sgconfig.yml",
+    ".jscpd.json"
+  ],
+  "gates": [
+    {
+      "id": "secrets_guard",
+      "tier": "static",
+      "domains": ["*"],
+      "builtin": "secrets_guard"
+    },
+    {
+      "id": "code_bloat",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "code_bloat",
+      "config": {
+        "scan_dirs": ["src"],
+        "soft_limit": 200,
+        "hard_cap": 300
+      }
+    },
+    {
+      "id": "ast_grep",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "ast_grep"
+    },
+    {
+      "id": "jscpd",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "jscpd",
+      "optional": true
+    },
+    {
+      "id": "pytest",
+      "tier": "heavy",
+      "domains": ["backend"],
+      "cmd": ["python", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "tests"],
+      "isolated_pytest_cache": true
+    }
+  ],
+  "release": {
+    "health_url": null,
+    "version_field": "version",
+    "require_clean_tree": true,
+    "require_qa_stamp": true,
+    "require_qa_stamp_max_age_s": 1800
+  }
+}

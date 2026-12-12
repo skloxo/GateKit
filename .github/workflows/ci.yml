@@ -1,0 +1,37 @@
+name: GateKit CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python-version: ["3.10", "3.12"]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install GateKit & pytest
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+
+      - name: Run unit tests
+        run: pytest -o addopts="" -q --tb=short tests
+
+      - name: Self-check secrets guard
+        run: |
+          python -c "from pathlib import Path; from gatekit import check_secrets_guard; ok, msg, _ = check_secrets_guard(Path('.'), [Path('src'), Path('tests')]); print(msg); assert ok"

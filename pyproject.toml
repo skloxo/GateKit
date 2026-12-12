@@ -7,8 +7,13 @@ name = "gatekit"
 version = "0.2.0"
 description = "Cross-project smart quality gate, anti-hand-roll AST guard, SHACL data audit, and release guard engine."
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/skloxo/GateKit"
+Repository = "https://github.com/skloxo/GateKit"
 
 [project.scripts]
 gatekit = "gatekit.cli:main"

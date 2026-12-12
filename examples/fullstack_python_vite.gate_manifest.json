@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "project": {
+    "name": "example-fullstack-app",
+    "stack": "fullstack_python_vite",
+    "version_file": "version.json",
+    "version_field": "version",
+    "tag_prefix": "v"
+  },
+  "domains": {
+    "docs_only": ["docs/**", "*.md"],
+    "backend": ["backend/**"],
+    "frontend": ["frontend/src/**"]
+  },
+  "full_triggers": [
+    "gate_manifest.json",
+    "backend/requirements*.txt",
+    "frontend/package*.json",
+    "frontend/vite.config.*",
+    "sgconfig.yml",
+    ".jscpd.json"
+  ],
+  "gates": [
+    {
+      "id": "secrets_guard",
+      "tier": "static",
+      "domains": ["*"],
+      "builtin": "secrets_guard",
+      "config": {
+        "scan_roots": ["backend/app", "frontend/src", "scripts"]
+      }
+    },
+    {
+      "id": "code_bloat",
+      "tier": "static",
+      "domains": ["backend", "frontend"],
+      "builtin": "code_bloat",
+      "config": {
+        "scan_dirs": ["backend/app", "frontend/src"],
+        "soft_limit": 200,
+        "hard_cap": 300,
+        "ratchet": "scripts/bloat_ratchet.json"
+      }
+    },
+    {
+      "id": "i18n_parity",
+      "tier": "static",
+      "domains": ["frontend"],
+      "builtin": "i18n_parity",
+      "config": {
+        "primary_file": "frontend/src/i18n/zh.json",
+        "secondary_file": "frontend/src/i18n/en.json"
+      }
+    },
+    {
+      "id": "ast_grep",
+      "tier": "static",
+      "domains": ["backend", "frontend"],
+      "builtin": "ast_grep",
+      "config": {
+        "targets": ["frontend/src", "backend/app"]
+      }
+    },
+    {
+      "id": "knip",
+      "tier": "static",
+      "domains": ["frontend"],
+      "builtin": "knip",
+      "config": {
+        "cwd": "frontend"
+      },
+      "optional": true
+    },
+    {
+      "id": "jscpd",
+      "tier": "static",
+      "domains": ["backend", "frontend"],
+      "builtin": "jscpd",
+      "optional": true
+    },
+    {
+      "id": "backend_pytest",
+      "tier": "heavy",
+      "domains": ["backend"],
+      "cwd": "backend",
+      "cmd": ["python", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "tests"],
+      "locks": ["sqlite_db"],
+      "isolated_pytest_cache": true
+    }
+  ],
+  "release": {
+    "health_url": "https://example.com/api/health",
+    "version_field": "version",
+    "require_clean_tree": true,
+    "require_qa_stamp": true,
+    "require_qa_stamp_max_age_s": 1800
+  }
+}
