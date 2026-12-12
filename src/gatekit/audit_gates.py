@@ -54,6 +54,7 @@ def run_ast_grep_gate(
     config_file: str | None = None,
     strict: bool = False,
 ) -> AuditGateResult:
+    project_root = Path(project_root).resolve()
     explicit_cfg = config_file is not None
     cfg_rel = config_file or "sgconfig.yml"
     cfg = project_root / cfg_rel
@@ -192,6 +193,7 @@ def run_knip_gate(
     args: list[str] | None = None,
     strict: bool = False,
 ) -> AuditGateResult:
+    project_root = Path(project_root).resolve()
     explicit_cfg = config_file is not None
     if cwd is not None or config_file is not None:
         work_dir = (project_root / (cwd or ".")).resolve()
@@ -208,7 +210,7 @@ def run_knip_gate(
             if strict:
                 return AuditGateResult("knip", False, errors=1, summary="no knip.json found")
             return AuditGateResult("knip", True, skipped=True, skip_reason="no knip.json")
-        work_dir, cfg = hit
+        work_dir, cfg = hit[0].resolve(), hit[1].resolve()
 
     tool_cmd = _find_node_tool_cmd(project_root, work_dir, "knip")
     if not tool_cmd:
@@ -265,6 +267,7 @@ def run_jscpd_gate(
     config_file: str | None = None,
     strict: bool = False,
 ) -> AuditGateResult:
+    project_root = Path(project_root).resolve()
     explicit_cfg = config_file is not None
     cfg_rel = config_file or ".jscpd.json"
     cfg = project_root / cfg_rel
@@ -314,6 +317,7 @@ def run_project_audits(
     manifest: dict[str, Any] | None = None,
     strict: bool = False,
 ) -> list[AuditGateResult]:
+    project_root = Path(project_root).resolve()
     results: list[AuditGateResult] = []
     seen_types: set[str] = set()
 

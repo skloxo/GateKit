@@ -154,9 +154,7 @@ def drift_watch(
     for item in projects:
         name = str(item.get("name", "unnamed"))
         raw_path = str(item.get("path", ""))
-        repo_path = Path(raw_path)
-        if not repo_path.is_absolute():
-            repo_path = (ws_root / repo_path).resolve()
+        repo_path = (ws_root / raw_path).resolve() if not Path(raw_path).is_absolute() else Path(raw_path).resolve()
 
         if not repo_path.exists():
             entries.append(

@@ -282,3 +282,36 @@ def test_verify_prints_failed_gate_tail_and_verbose(tmp_path: Path, capsys: pyte
     assert "showing tail" not in out_full
     assert "line_1" in out_full
     assert "line_25" in out_full
+
+
+def test_audit_and_runner_resolve_symlink_or_junction_realpath(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import os
+    import subprocess
+    from gatekit.audit_gates import run_knip_gate
+    from gatekit.gate_runner import GateSpec, _build_gate_runtime
+
+    real_dir = tmp_path / "RealRepo"
+    (real_dir / "frontend").mkdir(parents=True)
+    (real_dir / "frontend" / "knip.json").write_text('{"entry": ["src/index.ts"]}', encoding="utf-8")
+    link_dir = tmp_path / "LinkRepo"
+    try:
+        os.symlink(real_dir, link_dir, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks require elevated privileges on this Windows host")
+
+    captured_cwds: list[str] = []
+
+    def fake_run(cmd, **kwargs):
+        captured_cwds.append(kwargs.get("cwd", ""))
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"files": [], "issues": []}', stderr="")
+
+    monkeypatch.setattr("gatekit.audit_gates._find_node_tool_cmd", lambda *a, **k: ["knip"])
+    monkeypatch.setattr("gatekit.audit_gates.subprocess.run", fake_run)
+
+    res = run_knip_gate(link_dir)
+    assert res.passed is True
+    assert captured_cwds == [str((real_dir / "frontend").resolve())]
+
+    ctx, _, _ = _build_gate_runtime(GateSpec(id="g", cmd=["echo"]), link_dir, tmp_path / "tmp")
+    assert ctx.repo_root == real_dir.resolve()
+    assert ctx.cwd == real_dir.resolve()

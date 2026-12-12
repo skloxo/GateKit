@@ -138,10 +138,10 @@ def _build_gate_runtime(
     repo_root: Path,
     tmp_root: Path,
 ) -> tuple[GateRunContext, list[str] | None, dict[str, str]]:
+    repo_root = Path(repo_root).resolve()
     safe_id = re.sub(r"[^a-zA-Z0-9_.-]+", "_", spec.id)
     gate_cwd = Path(spec.cwd)
-    if not gate_cwd.is_absolute():
-        gate_cwd = (repo_root / gate_cwd).resolve()
+    gate_cwd = (repo_root / gate_cwd).resolve() if not gate_cwd.is_absolute() else gate_cwd.resolve()
 
     injected_env: dict[str, str] = dict(spec.env)
     pytest_cache_dir: Path | None = None
