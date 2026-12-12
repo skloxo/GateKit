@@ -152,7 +152,11 @@ def test_audit_cli_reads_manifest_and_json_output(tmp_path: Path, capsys: pytest
 
 
 def test_cli_version_flag(capsys: pytest.CaptureFixture[str]):
-    from gatekit import __version__
+    from pathlib import Path
+    from gatekit import __version__, read_local_version
+
+    repo_root = Path(__file__).resolve().parents[1]
+    assert __version__ == read_local_version(repo_root, "pyproject.toml", "project.version")
 
     with pytest.raises(SystemExit) as exc:
         cli_main(["--version"])

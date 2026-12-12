@@ -81,7 +81,36 @@ from .stamp import (
     write_qa_stamp,
 )
 
-__version__ = "0.2.1"
+def _resolve_version() -> str:
+    """Resolve GateKit version from pyproject.toml (editable/source) or package metadata."""
+    import re
+    from pathlib import Path
+
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if pyproject.is_file():
+        try:
+            text = pyproject.read_text(encoding="utf-8")
+            try:
+                import tomllib  # Python 3.11+
+
+                ver = tomllib.loads(text).get("project", {}).get("version")
+                if ver:
+                    return str(ver)
+            except ImportError:
+                m = re.search(r'^\s*version\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+                if m:
+                    return m.group(1)
+        except Exception:
+            pass
+    try:
+        from importlib.metadata import version
+
+        return version("gatekit")
+    except Exception:
+        return "0.0.0"
+
+
+__version__ = _resolve_version()
 
 
 def get_version_info() -> str:
