@@ -122,7 +122,7 @@ def get_version_info() -> str:
     if (repo_root / ".git").exists():
         try:
             res = subprocess.run(
-                [find_git_executable(), "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+                [find_git_executable(), "-c", "safe.directory=*", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
                 capture_output=True,
                 text=True,
                 timeout=2,

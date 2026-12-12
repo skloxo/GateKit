@@ -334,3 +334,36 @@ def test_auto_pytest_xdist_injection_and_fallback(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr("gatekit.gate_runner.importlib.util.find_spec", lambda name: object())
     _, cmd_exp, _ = _build_gate_runtime(spec_explicit, tmp_path, tmp_path / "tmp3")
     assert cmd_exp is not None and cmd_exp.count("-n") == 1
+
+
+def test_git_safe_directory_flags_and_doctor_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+    from gatekit.diff_classifier import _run_git as dc_git
+    from gatekit.doctor import run_doctor
+    from gatekit.release_guard import _run_git as rg_git
+    from gatekit.stamp import _run_git_bytes as st_git
+
+    seen_cmds: list[list[str]] = []
+
+    def fake_run(cmd, **kwargs):
+        seen_cmds.append(list(cmd))
+        if "rev-parse" in cmd and "--git-dir" in cmd:
+            return subprocess.CompletedProcess(cmd, 128, stdout="", stderr="fatal: detected dubious ownership in repository")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"" if not kwargs.get("text") else "", stderr=b"" if not kwargs.get("text") else "")
+
+    monkeypatch.setattr("gatekit.diff_classifier.subprocess.run", fake_run)
+    monkeypatch.setattr("gatekit.release_guard.subprocess.run", fake_run)
+    monkeypatch.setattr("gatekit.stamp.subprocess.run", fake_run)
+    monkeypatch.setattr("gatekit.doctor.subprocess.run", fake_run)
+
+    dc_git(tmp_path, ["status"])
+    rg_git(tmp_path, ["status"])
+    st_git(tmp_path, ["status"])
+    assert all("safe.directory=*" in cmd for cmd in seen_cmds)
+
+    (tmp_path / ".git").mkdir()
+    rep = run_doctor(tmp_path)
+    safe_checks = [c for c in rep.checks if c.name == "git-safe-directory"]
+    assert len(safe_checks) == 1
+    assert safe_checks[0].status == "warn"
+    assert "safe.directory" in safe_checks[0].detail

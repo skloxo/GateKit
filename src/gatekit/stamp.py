@@ -21,7 +21,7 @@ DEFAULT_SUMMARY_PATH = "reports/summary.json"
 
 def _run_git_bytes(repo_root: Path, args: list[str], timeout_s: float = 20.0) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [find_git_executable(), "-c", "core.quotepath=false", *args],
+        [find_git_executable(), "-c", "core.quotepath=false", "-c", "safe.directory=*", *args],
         cwd=str(repo_root),
         capture_output=True,
         timeout=timeout_s,

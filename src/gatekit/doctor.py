@@ -108,6 +108,25 @@ def run_doctor(
             path=git_resolved,
             required=True,
         ))
+        if (root / ".git").exists():
+            try:
+                own = subprocess.run(
+                    [git_resolved, "-C", str(root), "rev-parse", "--git-dir"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=5,
+                )
+                if own.returncode != 0 and "dubious ownership" in (own.stderr or "").lower():
+                    checks.append(DoctorCheck(
+                        name="git-safe-directory",
+                        status="warn",
+                        detail=f"dubious ownership; run: git config --global --add safe.directory {root.as_posix()}",
+                        path=str(root),
+                    ))
+            except Exception:
+                pass
     else:
         checks.append(DoctorCheck(
             name="git",

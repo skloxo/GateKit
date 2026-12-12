@@ -109,7 +109,7 @@ def match_any_glob(path: str, patterns: list[str]) -> bool:
 
 def _run_git(repo_root: Path, args: list[str], timeout_s: float = 15.0) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [find_git_executable(), "-c", "core.quotepath=false", *args],
+        [find_git_executable(), "-c", "core.quotepath=false", "-c", "safe.directory=*", *args],
         cwd=str(repo_root),
         capture_output=True,
         text=True,
