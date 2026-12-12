@@ -210,3 +210,20 @@ def test_doctor_reports_core_checks_and_cli_json(tmp_path: Path, capsys):
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
+
+
+def test_doctor_checks_path_metadata_drift_and_runtime_perf(tmp_path: Path, monkeypatch):
+    import gatekit
+    from importlib import metadata as importlib_metadata
+
+    monkeypatch.setattr(gatekit, "__version__", "9.9.9")
+    monkeypatch.setattr(importlib_metadata, "version", lambda name: "0.0.1")
+    monkeypatch.setattr("gatekit.doctor.shutil.which", lambda name: None if name == "gatekit" else f"/usr/bin/{name}")
+
+    rep = run_doctor(tmp_path)
+    by_name = {c.name: c for c in rep.checks}
+    assert by_name["gatekit-path"].status == "warn"
+    assert "not on PATH" in by_name["gatekit-path"].detail
+    assert by_name["dist-metadata"].status == "warn"
+    assert "metadata=0.0.1 != source=9.9.9" in by_name["dist-metadata"].detail
+    assert by_name["runtime-perf"].status == "ok"

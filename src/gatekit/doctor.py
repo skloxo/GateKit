@@ -1,10 +1,13 @@
 """Environment and dependency diagnostics for GateKit (`gatekit doctor`)."""
 from __future__ import annotations
 
+import platform
 import shutil
+import site
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
+from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +75,7 @@ def run_doctor(
     projects_json_path: str | Path | None = None,
 ) -> DoctorReport:
     """Inspect core runtime, projects.json, external audit binaries, and Antigravity hook."""
-    from . import get_version_info
+    from . import __version__, get_version_info
 
     root = Path(repo_root).resolve()
     checks: list[DoctorCheck] = []
@@ -88,13 +91,73 @@ def run_doctor(
         required=True,
     ))
 
-    # 2. GateKit source
+    # 2. GateKit source & dist-info metadata
     checks.append(DoctorCheck(
         name="gatekit",
         status="ok",
         detail=get_version_info(),
         path=str(Path(__file__).resolve().parent),
         required=True,
+    ))
+
+    interp_bin = Path(sys.executable).resolve().parent
+    user_bin = Path(site.getuserbase()) / ("Scripts" if sys.platform == "win32" else "bin")
+    which_gk = shutil.which("gatekit")
+    if not which_gk:
+        checks.append(DoctorCheck(
+            name="gatekit-path",
+            status="warn",
+            detail=f"not on PATH; add {interp_bin} or {user_bin} to PATH",
+        ))
+    else:
+        which_dir = Path(which_gk).resolve().parent
+        user_bin_resolved = user_bin.resolve() if user_bin.exists() else user_bin
+        if which_dir in {interp_bin, user_bin_resolved}:
+            checks.append(DoctorCheck(
+                name="gatekit-path",
+                status="ok",
+                detail="on PATH (matches interpreter)",
+                path=which_gk,
+            ))
+        else:
+            checks.append(DoctorCheck(
+                name="gatekit-path",
+                status="warn",
+                detail=f"PATH resolves to {which_dir}, expected {interp_bin}",
+                path=which_gk,
+            ))
+
+    try:
+        dist_ver = importlib_metadata.version("gatekit")
+        if dist_ver != __version__:
+            checks.append(DoctorCheck(
+                name="dist-metadata",
+                status="warn",
+                detail=f"metadata={dist_ver} != source={__version__}; refresh editable dist-info",
+            ))
+        else:
+            checks.append(DoctorCheck(
+                name="dist-metadata",
+                status="ok",
+                detail=f"dist-info=={dist_ver}",
+            ))
+    except importlib_metadata.PackageNotFoundError:
+        checks.append(DoctorCheck(
+            name="dist-metadata",
+            status="warn",
+            detail=f"dist-info not found (source={__version__}); run pip install --no-build-isolation --no-deps -e .",
+        ))
+
+    if sys.platform == "win32":
+        perf_detail = "Windows host; heavy pytest runs faster in WSL2"
+    elif "microsoft" in platform.release().lower():
+        perf_detail = "WSL2 runtime (optimal for heavy pytest)"
+    else:
+        perf_detail = "POSIX runtime"
+    checks.append(DoctorCheck(
+        name="runtime-perf",
+        status="ok",
+        detail=perf_detail,
     ))
 
     # 3. Git
