@@ -12,6 +12,7 @@ from .audit_gates import run_project_audits
 from .diff_classifier import classify_repo, select_gates_for_classification
 from .manifest import ManifestError, load_manifest, read_local_version
 from .release_guard import drift_watch, verify_release_readiness
+from .scaffold import scaffold_project
 from .scheduler import run_gates_parallel
 from .stamp import DEFAULT_SUMMARY_PATH, write_qa_stamp
 
@@ -208,6 +209,33 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     return 0 if all_ok else 1
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    try:
+        res = scaffold_project(
+            repo,
+            stack=args.stack,
+            name=args.name,
+            force=bool(args.force),
+            include_audit_configs=not bool(args.no_audit_configs),
+            dry_run=bool(args.dry_run),
+        )
+    except ValueError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+
+    if args.json:
+        print(json.dumps(res.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        mode_tag = " (dry-run)" if res.dry_run else ""
+        print(f">>> GateKit Init [{res.detected.name}] stack={res.detected.stack}{mode_tag}")
+        for f in res.created:
+            print(f"  [CREATE] {f}")
+        for f in res.skipped:
+            print(f"  [SKIP]   {f} (already exists)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gatekit",
@@ -262,6 +290,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_au.add_argument("--strict", action="store_true", help="Fail instead of skipping when tools or configs are missing")
     p_au.add_argument("--json", action="store_true", help="Emit JSON output")
     p_au.set_defaults(func=_cmd_audit)
+
+    # init (project scaffolder)
+    p_in = sub.add_parser("init", help="Auto-detect project stack and scaffold GateKit configs")
+    p_in.add_argument("--repo", default=".", help="Path to target project directory")
+    p_in.add_argument("--stack", default=None, help="Override detected stack (pure_python/node_ts_vite/fullstack_python_vite/go_docker/custom)")
+    p_in.add_argument("--name", default=None, help="Override project name")
+    p_in.add_argument("--force", action="store_true", help="Overwrite existing config files")
+    p_in.add_argument("--no-audit-configs", action="store_true", help="Only create gate_manifest.json")
+    p_in.add_argument("--dry-run", action="store_true", help="Preview files without writing")
+    p_in.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_in.set_defaults(func=_cmd_init)
 
     return parser
 

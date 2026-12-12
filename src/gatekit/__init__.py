@@ -46,6 +46,13 @@ from .release_guard import (
     get_dirty_files,
     verify_release_readiness,
 )
+from .scaffold import (
+    DetectedProject,
+    InitResult,
+    build_manifest_template,
+    detect_project_stack,
+    scaffold_project,
+)
 from .scheduler import (
     GateResult,
     GateRunContext,
@@ -117,4 +124,9 @@ __all__ = [
     "check_artifact_freshness",
     "verify_release_readiness",
     "drift_watch",
+    "DetectedProject",
+    "InitResult",
+    "detect_project_stack",
+    "build_manifest_template",
+    "scaffold_project",
 ]
