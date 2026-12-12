@@ -68,7 +68,12 @@ class GateSpec:
             raise ValueError(f"GateSpec {self.id!r} requires either cmd or fn")
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any]) -> GateSpec:
+    def from_dict(cls, raw: dict[str, Any], *, strict: bool = False) -> GateSpec:
+        fn = raw.get("fn")
+        if fn is None and raw.get("builtin"):
+            from .builtin_gates import resolve_builtin_gate
+
+            fn = resolve_builtin_gate(str(raw["builtin"]), raw.get("config"), strict=strict)
         return cls(
             id=str(raw["id"]),
             name=str(raw.get("name") or raw["id"]),
@@ -76,6 +81,7 @@ class GateSpec:
             domains=list(raw.get("domains", ["*"])),
             cwd=str(raw.get("cwd", ".")),
             cmd=list(raw["cmd"]) if raw.get("cmd") is not None else None,
+            fn=fn,
             env=dict(raw.get("env", {})),
             locks=list(raw.get("locks", [])),
             depends_on=list(raw.get("depends_on", [])),
@@ -226,10 +232,20 @@ def _execute_single_gate(spec: GateSpec, repo_root: Path, tmp_root: Path) -> Gat
     t0 = time.monotonic()
 
     if spec.fn is not None:
+        from .audit_gates import AuditGateResult
+
         try:
             raw = spec.fn(ctx)
             t1 = time.monotonic()
-            if isinstance(raw, tuple):
+            skipped = False
+            skip_reason = ""
+            if isinstance(raw, AuditGateResult):
+                passed = bool(raw.passed)
+                skipped = bool(raw.skipped)
+                skip_reason = raw.skip_reason
+                msg = raw.summary or raw.skip_reason
+                details = raw.to_dict()
+            elif isinstance(raw, tuple):
                 passed = bool(raw[0])
                 msg = str(raw[1]) if len(raw) > 1 else ""
                 details = raw[2] if len(raw) > 2 and isinstance(raw[2], dict) else {}
@@ -242,6 +258,8 @@ def _execute_single_gate(spec: GateSpec, repo_root: Path, tmp_root: Path) -> Gat
                 name=spec.name,
                 tier=spec.tier,
                 passed=passed,
+                skipped=skipped,
+                skip_reason=skip_reason,
                 returncode=0 if passed else 1,
                 duration_s=t1 - t0,
                 started_monotonic=t0,
@@ -366,9 +384,7 @@ def _run_tier_dag(
                     still_pending.append(spec)
                     continue
 
-                failed_deps = [
-                    d for d in relevant_deps if not completed[d].passed or completed[d].skipped
-                ]
+                failed_deps = [d for d in relevant_deps if not completed[d].passed]
                 if failed_deps and not no_fail_fast:
                     completed[spec.id] = GateResult(
                         id=spec.id,
@@ -438,11 +454,12 @@ def run_gates_parallel(
     max_workers: int | None = None,
     serial: bool = False,
     no_fail_fast: bool = False,
+    strict: bool = False,
 ) -> ScheduleResult:
     """Execute gates with tier ordering, Fail-Fast on static failure, DAG deps, and resource locks."""
     root = Path(repo_root).resolve()
     specs: list[GateSpec] = [
-        g if isinstance(g, GateSpec) else GateSpec.from_dict(g) for g in gates
+        g if isinstance(g, GateSpec) else GateSpec.from_dict(g, strict=strict) for g in gates
     ]
     _validate_dag(specs)
 
@@ -497,7 +514,7 @@ def run_gates_parallel(
         cleaned = _cleanup_tmp_dir(tmp_root)
 
     ordered_results = [completed[s.id] for s in specs if s.id in completed]
-    all_passed = all(r.passed and not r.skipped for r in ordered_results)
+    all_passed = all(r.passed for r in ordered_results)
     total_duration = time.monotonic() - t_start
 
     return ScheduleResult(

@@ -70,6 +70,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         max_workers=args.max_workers,
         serial=bool(args.serial),
         no_fail_fast=bool(args.no_fail_fast),
+        strict=bool(args.strict),
     )
 
     local_ver = read_local_version(
@@ -169,9 +170,31 @@ def _cmd_drift_watch(args: argparse.Namespace) -> int:
 
 def _cmd_audit(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
+    manifest: dict[str, Any] | None = None
+    if args.manifest is not None:
+        try:
+            manifest = load_manifest(repo, args.manifest)
+        except ManifestError as exc:
+            print(f"[FAIL] {exc}", file=sys.stderr)
+            return 1
+    elif (repo / "gate_manifest.json").is_file():
+        try:
+            manifest = load_manifest(repo)
+        except ManifestError as exc:
+            print(f"[FAIL] {exc}", file=sys.stderr)
+            return 1
+
     data_ttl = Path(args.data_ttl).resolve() if args.data_ttl else None
     shapes_ttl = Path(args.shapes_ttl).resolve() if args.shapes_ttl else None
-    results = run_project_audits(repo, data_ttl=data_ttl, shapes_ttl=shapes_ttl, include_jscpd=bool(args.jscpd))
+    results = run_project_audits(
+        repo,
+        data_ttl=data_ttl,
+        shapes_ttl=shapes_ttl,
+        include_jscpd=bool(args.jscpd),
+        include_knip=bool(args.knip),
+        manifest=manifest,
+        strict=bool(args.strict),
+    )
     all_ok = all(r.passed for r in results)
     if args.json:
         print(json.dumps({"passed": all_ok, "gates": [r.to_dict() for r in results]}, ensure_ascii=False, indent=2))
@@ -228,12 +251,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_dr.add_argument("--json", action="store_true", help="Emit JSON output")
     p_dr.set_defaults(func=_cmd_drift_watch)
 
-    # audit (GateKit 2.0: ast-grep + SHACL + jscpd)
-    p_au = sub.add_parser("audit", help="Run universal ast-grep, SHACL, and jscpd audit gates")
+    # audit (GateKit 2.0: ast-grep + SHACL + Knip + jscpd)
+    p_au = sub.add_parser("audit", help="Run universal ast-grep, SHACL, Knip, and jscpd audit gates")
     p_au.add_argument("--repo", default=".", help="Path to target project directory")
+    p_au.add_argument("--manifest", default=None, help="Optional explicit gate_manifest.json path")
     p_au.add_argument("--data-ttl", default=None, help="Optional RDF data.ttl for SHACL validation")
     p_au.add_argument("--shapes-ttl", default=None, help="Optional SHACL shapes.ttl")
+    p_au.add_argument("--knip", action="store_true", help="Include Knip unused code/dependency check")
     p_au.add_argument("--jscpd", action="store_true", help="Include jscpd duplication ratchet check")
+    p_au.add_argument("--strict", action="store_true", help="Fail instead of skipping when tools or configs are missing")
     p_au.add_argument("--json", action="store_true", help="Emit JSON output")
     p_au.set_defaults(func=_cmd_audit)
 

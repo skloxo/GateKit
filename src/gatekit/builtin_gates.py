@@ -5,9 +5,10 @@ optional ratchets as parameters so any repository can reuse them directly.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 DEFAULT_BLOAT_EXCLUDED = frozenset({
     "init_db.py", "database.py", "types.ts", "openapi.d.ts",
@@ -37,15 +38,29 @@ def check_code_bloat(
     *,
     soft_limit: int = 200,
     hard_cap: int = 300,
-    ratchet: dict[str, int] | None = None,
+    ratchet: dict[str, int] | str | Path | None = None,
     excluded_names: Iterable[str] | None = None,
     skip_parts: Iterable[str] = ("i18n", "__pycache__", "node_modules", "dist"),
     extensions: tuple[str, ...] = ("*.py", "*.ts", "*.tsx"),
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Enforce per-file effective line cap + legacy ratchet."""
+    """Enforce per-file effective line cap + legacy ratchet (inline dict or JSON file)."""
     excl = set(excluded_names) if excluded_names is not None else set(DEFAULT_BLOAT_EXCLUDED)
     skip_set = set(skip_parts)
-    ratchet_map = ratchet or {}
+    if isinstance(ratchet, (str, Path)):
+        r_path = Path(ratchet)
+        if not r_path.is_absolute():
+            r_path = root_dir / r_path
+        if not r_path.is_file():
+            return False, f"棘轮配置文件缺失: {r_path}", {}
+        try:
+            loaded = json.loads(r_path.read_text(encoding="utf-8"))
+            if not isinstance(loaded, dict):
+                return False, f"棘轮配置文件格式错误 (需为 JSON 对象): {r_path}", {}
+            ratchet_map = {str(k): int(v) for k, v in loaded.items()}
+        except (OSError, ValueError, TypeError) as exc:
+            return False, f"棘轮配置文件解析失败 ({r_path}): {exc}", {}
+    else:
+        ratchet_map = ratchet or {}
     violations: list[tuple[str, int]] = []
     scanned = 0
 
@@ -91,30 +106,53 @@ def check_code_bloat(
     return True, f"所有 {scanned} 个源码文件均符合 <{soft_limit} 行高内聚规范", metrics
 
 
+def _flatten_json_keys(obj: Any, prefix: str = "") -> set[str]:
+    keys: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            full = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, dict):
+                keys.update(_flatten_json_keys(v, full))
+            else:
+                keys.add(full)
+    return keys
+
+
 def check_i18n_parity(
     primary_file: Path,
     secondary_file: Path,
     *,
     ignore_keys: Iterable[str] = ("export", "default", "zh", "en"),
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Check key symmetry between two JS/TS locale dictionaries."""
+    """Check key symmetry between two JSON or JS/TS locale dictionaries."""
     if not primary_file.is_file() or not secondary_file.is_file():
         return False, f"I18N 文件缺失: {primary_file.name} / {secondary_file.name}", {}
 
     def _extract_keys(fpath: Path) -> set[str]:
-        content = fpath.read_text(encoding="utf-8")
-        content = re.sub(r"//.*", "", content)
+        raw = fpath.read_text(encoding="utf-8")
+        if fpath.suffix.lower() == ".json":
+            data = json.loads(raw)
+            return _flatten_json_keys(data)
+        content = re.sub(r"//.*", "", raw)
         content = re.sub(r"/\*.*?\*/", "", content, flags=re.DOTALL)
         content = re.sub(r"'(?:\\.|[^'\\])*'", "''", content)
         content = re.sub(r'"(?:\\.|[^"\\])*"', '""', content)
         content = re.sub(r"`(?:\\.|[^`\\])*`", "``", content)
         return set(re.findall(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*:", content))
 
-    k1, k2 = _extract_keys(primary_file), _extract_keys(secondary_file)
-    diff = k1.symmetric_difference(k2) - set(ignore_keys)
+    try:
+        k1, k2 = _extract_keys(primary_file), _extract_keys(secondary_file)
+    except json.JSONDecodeError as exc:
+        return False, f"I18N JSON 解析失败: {exc}", {}
+
+    ignore_set = set(ignore_keys)
+    eff1, eff2 = k1 - ignore_set, k2 - ignore_set
+    if not eff1 and not eff2:
+        return False, "I18N 文件未提取到任何有效词条 Key", {"i18n_keys": 0}
+    diff = eff1.symmetric_difference(eff2)
     if diff:
-        return False, f"双语词条不对称，不匹配 Key: {sorted(diff)[:10]}", {"i18n_keys": len(k1), "diff_count": len(diff)}
-    return True, f"双语国际化对称性 100% 校验通过 (总词条 Key 数: {len(k1)})", {"i18n_keys": len(k1)}
+        return False, f"双语词条不对称，不匹配 Key: {sorted(diff)[:10]}", {"i18n_keys": len(eff1), "diff_count": len(diff)}
+    return True, f"双语国际化对称性 100% 校验通过 (总词条 Key 数: {len(eff1)})", {"i18n_keys": len(eff1)}
 
 
 def check_secrets_guard(
@@ -178,3 +216,100 @@ def check_secrets_guard(
     if findings:
         return False, f"密钥配置门禁拦截 ({len(findings)} 项风险)", {"scanned_files": scanned, "findings": len(findings), "finding_items": findings[:15]}
     return True, f"密钥配置分层门禁通过 (已扫描 {scanned} 个源码/脚本文件，0 硬编码密钥，.env 隔离完整)", {"scanned_files": scanned, "findings": 0}
+
+
+DEFAULT_BLOAT_SCAN_DIRS = ("src", "app", "backend/app", "frontend/src")
+
+
+def resolve_builtin_gate(
+    builtin: str,
+    config: dict[str, Any] | None = None,
+    *,
+    strict: bool = False,
+) -> Callable[[Any], Any]:
+    """Bind a declarative gate_manifest builtin name + config to a scheduler-ready callable."""
+    from .audit_gates import run_ast_grep_gate, run_jscpd_gate, run_knip_gate, run_shacl_gate
+
+    cfg = dict(config or {})
+
+    if builtin == "code_bloat":
+        def _run_bloat(ctx: Any) -> tuple[bool, str, dict[str, Any]]:
+            root = ctx.repo_root
+            raw_dirs = cfg.get("scan_dirs")
+            if raw_dirs:
+                scan_dirs = [root / str(d) for d in raw_dirs]
+            else:
+                scan_dirs = [root / d for d in DEFAULT_BLOAT_SCAN_DIRS if (root / d).exists()] or [root]
+            kwargs: dict[str, Any] = {
+                "soft_limit": int(cfg.get("soft_limit", 200)),
+                "hard_cap": int(cfg.get("hard_cap", 300)),
+                "ratchet": cfg.get("ratchet"),
+            }
+            if cfg.get("excluded_names") is not None:
+                kwargs["excluded_names"] = cfg["excluded_names"]
+            if cfg.get("skip_parts") is not None:
+                kwargs["skip_parts"] = cfg["skip_parts"]
+            if cfg.get("extensions") is not None:
+                kwargs["extensions"] = tuple(cfg["extensions"])
+            return check_code_bloat(root, scan_dirs, **kwargs)
+        return _run_bloat
+
+    if builtin == "i18n_parity":
+        def _run_i18n(ctx: Any) -> tuple[bool, str, dict[str, Any]]:
+            root = ctx.repo_root
+            kwargs: dict[str, Any] = {}
+            if cfg.get("ignore_keys") is not None:
+                kwargs["ignore_keys"] = cfg["ignore_keys"]
+            return check_i18n_parity(root / str(cfg["primary_file"]), root / str(cfg["secondary_file"]), **kwargs)
+        return _run_i18n
+
+    if builtin == "secrets_guard":
+        def _run_secrets(ctx: Any) -> tuple[bool, str, dict[str, Any]]:
+            root = ctx.repo_root
+            raw_roots = cfg.get("scan_roots")
+            scan_roots = [root / str(d) for d in raw_roots] if raw_roots else [root]
+            kwargs: dict[str, Any] = {
+                "extra_secret_vars": cfg.get("extra_secret_vars", ()),
+                "check_gitignore_env": bool(cfg.get("check_gitignore_env", True)),
+                "deploy_env_check_paths": [root / str(p) for p in cfg.get("deploy_env_check_paths", ())],
+            }
+            if cfg.get("skip_dirs") is not None:
+                kwargs["skip_dirs"] = cfg["skip_dirs"]
+            if cfg.get("allowed_exts") is not None:
+                kwargs["allowed_exts"] = cfg["allowed_exts"]
+            return check_secrets_guard(root, scan_roots, **kwargs)
+        return _run_secrets
+
+    if builtin == "ast_grep":
+        return lambda ctx: run_ast_grep_gate(
+            ctx.repo_root,
+            targets=cfg.get("targets"),
+            config_file=cfg.get("config_file"),
+            strict=strict,
+        )
+
+    if builtin == "shacl":
+        return lambda ctx: run_shacl_gate(
+            ctx.repo_root / str(cfg["data_ttl"]),
+            ctx.repo_root / str(cfg["shapes_ttl"]),
+            strict=strict,
+            explicit_shapes=True,
+        )
+
+    if builtin == "knip":
+        return lambda ctx: run_knip_gate(
+            ctx.repo_root,
+            cwd=cfg.get("cwd"),
+            config_file=cfg.get("config_file"),
+            args=cfg.get("args"),
+            strict=strict,
+        )
+
+    if builtin == "jscpd":
+        return lambda ctx: run_jscpd_gate(
+            ctx.repo_root,
+            config_file=cfg.get("config_file"),
+            strict=strict,
+        )
+
+    raise ValueError(f"Unknown builtin gate: {builtin!r}")

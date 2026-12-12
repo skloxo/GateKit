@@ -1,5 +1,19 @@
 """GateKit: Universal Cross-Project Smart Gate & Release Guard Engine (zero external deps)."""
 
+from .audit_gates import (
+    AuditGateResult,
+    run_ast_grep_gate,
+    run_jscpd_gate,
+    run_knip_gate,
+    run_project_audits,
+    run_shacl_gate,
+)
+from .builtin_gates import (
+    check_code_bloat,
+    check_i18n_parity,
+    check_secrets_guard,
+    resolve_builtin_gate,
+)
 from .diff_classifier import (
     ChangesetResult,
     ClassificationResult,
@@ -67,6 +81,16 @@ __all__ = [
     "ReleaseCheckResult",
     "ProjectDriftEntry",
     "DriftReport",
+    "AuditGateResult",
+    "run_ast_grep_gate",
+    "run_shacl_gate",
+    "run_knip_gate",
+    "run_jscpd_gate",
+    "run_project_audits",
+    "check_code_bloat",
+    "check_i18n_parity",
+    "check_secrets_guard",
+    "resolve_builtin_gate",
     "load_manifest",
     "validate_manifest",
     "read_local_version",

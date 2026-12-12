@@ -6,6 +6,7 @@ AuditGateResult contract. Missing external binaries gracefully degrade to `skipp
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import shutil
@@ -46,12 +47,24 @@ def find_tool_binary(tool_dir: str, exe_stem: str, env_var: str) -> Path | None:
     return Path(found) if found else None
 
 
-def run_ast_grep_gate(project_root: Path, targets: list[str] | None = None) -> AuditGateResult:
-    cfg = project_root / "sgconfig.yml"
+def run_ast_grep_gate(
+    project_root: Path,
+    targets: list[str] | None = None,
+    *,
+    config_file: str | None = None,
+    strict: bool = False,
+) -> AuditGateResult:
+    explicit_cfg = config_file is not None
+    cfg_rel = config_file or "sgconfig.yml"
+    cfg = project_root / cfg_rel
     if not cfg.is_file():
-        return AuditGateResult("ast_grep", True, skipped=True, skip_reason="no sgconfig.yml")
+        if explicit_cfg or strict:
+            return AuditGateResult("ast_grep", False, errors=1, summary=f"missing config: {cfg_rel}")
+        return AuditGateResult("ast_grep", True, skipped=True, skip_reason=f"no {cfg_rel}")
     sg = find_tool_binary("ast-grep", "ast-grep", "AST_GREP_BIN")
     if sg is None:
+        if strict:
+            return AuditGateResult("ast_grep", False, errors=1, summary="ast-grep binary not installed")
         return AuditGateResult("ast_grep", True, skipped=True, skip_reason="ast-grep binary not installed")
 
     scan_dirs = [str(project_root / t) for t in (targets or ["frontend/src", "backend/app", "src"]) if (project_root / t).exists()]
@@ -90,13 +103,28 @@ def run_ast_grep_gate(project_root: Path, targets: list[str] | None = None) -> A
     )
 
 
-def run_shacl_gate(data_ttl: Path, shapes_ttl: Path) -> AuditGateResult:
-    if not shapes_ttl.is_file() or not data_ttl.is_file():
-        return AuditGateResult("shacl", True, skipped=True, skip_reason="missing data.ttl or shapes.ttl")
+def run_shacl_gate(
+    data_ttl: Path,
+    shapes_ttl: Path,
+    *,
+    strict: bool = False,
+    explicit_shapes: bool = False,
+) -> AuditGateResult:
+    if not shapes_ttl.is_file():
+        if explicit_shapes or strict:
+            return AuditGateResult("shacl", False, errors=1, summary=f"missing shapes.ttl: {shapes_ttl.name}")
+        return AuditGateResult("shacl", True, skipped=True, skip_reason="missing shapes.ttl")
+    if not data_ttl.is_file():
+        if strict:
+            return AuditGateResult("shacl", False, errors=1, summary=f"missing data.ttl: {data_ttl.name}")
+        return AuditGateResult("shacl", True, skipped=True, skip_reason="missing data.ttl")
     oo = find_tool_binary("open-ontologies", "open-ontologies", "OPEN_ONTOLOGIES_BIN")
     if oo is None:
+        if strict:
+            return AuditGateResult("shacl", False, errors=1, summary="open-ontologies binary not installed")
         return AuditGateResult("shacl", True, skipped=True, skip_reason="open-ontologies binary not installed")
 
+    data_mtime = datetime.datetime.fromtimestamp(data_ttl.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="gk_shacl_") as td:
         batch = f"load {data_ttl.resolve().as_posix()}\nshacl {shapes_ttl.resolve().as_posix()}\n"
@@ -124,17 +152,103 @@ def run_shacl_gate(data_ttl: Path, shapes_ttl: Path) -> AuditGateResult:
         errors=len(viols),
         warnings=len(warns),
         duration_s=dt,
-        summary=f"violations={len(viols)}, warnings={len(warns)}, focus_nodes={shacl_obj.get('focus_nodes', 0)}",
+        summary=f"violations={len(viols)}, warnings={len(warns)}, focus_nodes={shacl_obj.get('focus_nodes', 0)} (data_mtime={data_mtime})",
         details=details,
     )
 
 
-def run_jscpd_gate(project_root: Path) -> AuditGateResult:
-    cfg = project_root / ".jscpd.json"
-    if not cfg.is_file():
-        return AuditGateResult("jscpd", True, skipped=True, skip_reason="no .jscpd.json")
+def run_knip_gate(
+    project_root: Path,
+    *,
+    cwd: str | None = None,
+    config_file: str | None = None,
+    args: list[str] | None = None,
+    strict: bool = False,
+) -> AuditGateResult:
+    explicit_cfg = config_file is not None
+    if cwd is not None or config_file is not None:
+        work_dir = (project_root / (cwd or ".")).resolve()
+        cfg_rel = config_file or "knip.json"
+        cfg = work_dir / cfg_rel
+        if not cfg.is_file():
+            if explicit_cfg or strict:
+                return AuditGateResult("knip", False, errors=1, summary=f"missing knip config: {cfg_rel}")
+            return AuditGateResult("knip", True, skipped=True, skip_reason=f"no {cfg_rel}")
+    else:
+        candidates = [(project_root, project_root / "knip.json"), (project_root / "frontend", project_root / "frontend" / "knip.json")]
+        hit = next(((wd, cf) for wd, cf in candidates if cf.is_file()), None)
+        if hit is None:
+            if strict:
+                return AuditGateResult("knip", False, errors=1, summary="no knip.json found")
+            return AuditGateResult("knip", True, skipped=True, skip_reason="no knip.json")
+        work_dir, cfg = hit
+
     npx = shutil.which("npx.cmd" if sys.platform == "win32" else "npx")
     if not npx:
+        if strict:
+            return AuditGateResult("knip", False, errors=1, summary="npx not found")
+        return AuditGateResult("knip", True, skipped=True, skip_reason="npx not found")
+
+    cmd = [npx, "--yes", "knip", "--reporter", "json", "--config", str(cfg), *(args or [])]
+    t0 = time.perf_counter()
+    res = subprocess.run(
+        cmd,
+        cwd=str(work_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    dt = round(time.perf_counter() - t0, 3)
+    details: list[str] = []
+    unused_count = 0
+    raw_out = res.stdout.strip()
+    if raw_out.startswith("{"):
+        try:
+            payload = json.loads(raw_out)
+            unused_files = payload.get("files") or []
+            issues = payload.get("issues") or []
+            unused_count = len(unused_files) + len(issues)
+            for f in unused_files[:10]:
+                details.append(f"[unused_file] {f}")
+            for iss in issues[:10]:
+                fpath = iss.get("file", "")
+                kinds = [k for k in ("dependencies", "devDependencies", "exports", "types", "duplicates") if iss.get(k)]
+                details.append(f"[issue] {fpath}: {', '.join(kinds) or 'unused'}")
+        except json.JSONDecodeError:
+            pass
+    ok = res.returncode == 0
+    if not ok and not details:
+        err_line = next((ln.strip() for ln in (res.stderr + "\n" + res.stdout).splitlines() if ln.strip()), f"exit={res.returncode}")
+        details = [err_line[:240]]
+    return AuditGateResult(
+        gate="knip",
+        passed=ok,
+        errors=0 if ok else max(1, unused_count),
+        duration_s=dt,
+        summary="clean" if ok else f"unused_items={max(1, unused_count)}",
+        details=details[:15],
+    )
+
+
+def run_jscpd_gate(
+    project_root: Path,
+    *,
+    config_file: str | None = None,
+    strict: bool = False,
+) -> AuditGateResult:
+    explicit_cfg = config_file is not None
+    cfg_rel = config_file or ".jscpd.json"
+    cfg = project_root / cfg_rel
+    if not cfg.is_file():
+        if explicit_cfg or strict:
+            return AuditGateResult("jscpd", False, errors=1, summary=f"missing config: {cfg_rel}")
+        return AuditGateResult("jscpd", True, skipped=True, skip_reason=f"no {cfg_rel}")
+    npx = shutil.which("npx.cmd" if sys.platform == "win32" else "npx")
+    if not npx:
+        if strict:
+            return AuditGateResult("jscpd", False, errors=1, summary="npx not found")
         return AuditGateResult("jscpd", True, skipped=True, skip_reason="npx not found")
 
     t0 = time.perf_counter()
@@ -160,16 +274,69 @@ def run_jscpd_gate(project_root: Path) -> AuditGateResult:
     )
 
 
+AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd"})
+
+
 def run_project_audits(
     project_root: Path,
     *,
     data_ttl: Path | None = None,
     shapes_ttl: Path | None = None,
     include_jscpd: bool = False,
+    include_knip: bool = False,
+    manifest: dict[str, Any] | None = None,
+    strict: bool = False,
 ) -> list[AuditGateResult]:
-    results = [run_ast_grep_gate(project_root)]
-    if data_ttl and shapes_ttl:
-        results.append(run_shacl_gate(data_ttl, shapes_ttl))
-    if include_jscpd:
-        results.append(run_jscpd_gate(project_root))
+    results: list[AuditGateResult] = []
+    seen_types: set[str] = set()
+
+    if manifest:
+        for g in manifest.get("gates", []):
+            bname = g.get("builtin")
+            if bname not in AUDIT_BUILTINS:
+                continue
+            cfg = g.get("config") or {}
+            seen_types.add(bname)
+            if bname == "ast_grep":
+                results.append(
+                    run_ast_grep_gate(
+                        project_root,
+                        targets=cfg.get("targets"),
+                        config_file=cfg.get("config_file"),
+                        strict=strict,
+                    )
+                )
+            elif bname == "shacl":
+                d_ttl = data_ttl or (project_root / str(cfg["data_ttl"]))
+                s_ttl = shapes_ttl or (project_root / str(cfg["shapes_ttl"]))
+                results.append(run_shacl_gate(d_ttl, s_ttl, strict=strict, explicit_shapes=True))
+            elif bname == "knip":
+                results.append(
+                    run_knip_gate(
+                        project_root,
+                        cwd=cfg.get("cwd"),
+                        config_file=cfg.get("config_file"),
+                        args=cfg.get("args"),
+                        strict=strict,
+                    )
+                )
+            elif bname == "jscpd":
+                results.append(
+                    run_jscpd_gate(
+                        project_root,
+                        config_file=cfg.get("config_file"),
+                        strict=strict,
+                    )
+                )
+
+    # Zero-config fallback or explicit CLI flags not already declared in manifest
+    if not results:
+        results.append(run_ast_grep_gate(project_root, strict=strict))
+        seen_types.add("ast_grep")
+    if data_ttl and shapes_ttl and "shacl" not in seen_types:
+        results.append(run_shacl_gate(data_ttl, shapes_ttl, strict=strict))
+    if include_knip and "knip" not in seen_types:
+        results.append(run_knip_gate(project_root, strict=strict))
+    if include_jscpd and "jscpd" not in seen_types:
+        results.append(run_jscpd_gate(project_root, strict=strict))
     return results

@@ -1,0 +1,151 @@
+"""Tests for #638 declarative builtin_gates & audit_gates in gate_manifest.json."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from gatekit.audit_gates import run_knip_gate, run_project_audits, run_shacl_gate
+from gatekit.builtin_gates import check_code_bloat, check_i18n_parity
+from gatekit.cli import main as cli_main
+from gatekit.manifest import ManifestError, validate_manifest
+from gatekit.scheduler import run_gates_parallel
+
+
+def _base_manifest(gates: list[dict]) -> dict:
+    return {
+        "schema_version": 1,
+        "project": {"name": "demo-app", "stack": "pure_python"},
+        "domains": {"backend": ["src/**"], "docs_only": ["docs/**"]},
+        "full_triggers": ["gate_manifest.json"],
+        "gates": gates,
+    }
+
+
+def test_manifest_validates_builtin_and_cmd_mutual_exclusion():
+    m = validate_manifest(
+        _base_manifest([
+            {"id": "secrets", "builtin": "secrets_guard"},
+            {"id": "bloat", "builtin": "code_bloat", "config": {"hard_cap": 250}},
+        ])
+    )
+    assert m["gates"][0]["tier"] == "static"
+    assert m["gates"][0]["cmd"] is None
+    assert m["gates"][0]["builtin"] == "secrets_guard"
+
+    with pytest.raises(ManifestError, match="cannot specify both"):
+        validate_manifest(_base_manifest([{"id": "x", "cmd": ["echo"], "builtin": "secrets_guard"}]))
+
+    with pytest.raises(ManifestError, match="must specify either"):
+        validate_manifest(_base_manifest([{"id": "x"}]))
+
+    with pytest.raises(ManifestError, match="builtin invalid"):
+        validate_manifest(_base_manifest([{"id": "x", "builtin": "unknown_gate"}]))
+
+    with pytest.raises(ManifestError, match="primary_file"):
+        validate_manifest(_base_manifest([{"id": "i18n", "builtin": "i18n_parity", "config": {}}]))
+
+    with pytest.raises(ManifestError, match="data_ttl"):
+        validate_manifest(_base_manifest([{"id": "sh", "builtin": "shacl", "config": {"shapes_ttl": "s.ttl"}}]))
+
+
+def test_i18n_parity_json_and_empty_guard(tmp_path: Path):
+    zh = tmp_path / "zh.json"
+    en = tmp_path / "en.json"
+    zh.write_text(json.dumps({"common": {"ok": "确认", "cancel": "取消"}}), encoding="utf-8")
+    en.write_text(json.dumps({"common": {"ok": "OK", "cancel": "Cancel"}}), encoding="utf-8")
+    ok, _, meta = check_i18n_parity(zh, en)
+    assert ok and meta["i18n_keys"] == 2
+
+    en.write_text(json.dumps({"common": {"ok": "OK"}}), encoding="utf-8")
+    ok2, _, meta2 = check_i18n_parity(zh, en)
+    assert not ok2 and meta2["diff_count"] == 1
+
+    # Empty JSON must NOT false-pass
+    zh.write_text("{}", encoding="utf-8")
+    en.write_text("{}", encoding="utf-8")
+    ok3, msg3, _ = check_i18n_parity(zh, en)
+    assert not ok3 and "未提取" in msg3
+
+
+def test_code_bloat_external_ratchet_file(tmp_path: Path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "legacy.py").write_text("a = 1\n" * 320, encoding="utf-8")
+    ratchet_file = tmp_path / "bloat_ratchet.json"
+    ratchet_file.write_text(json.dumps({"src/legacy.py": 325}), encoding="utf-8")
+
+    ok, _, meta = check_code_bloat(tmp_path, [src], ratchet="bloat_ratchet.json")
+    assert ok and meta["hard_failures"] == 0
+
+    ok_missing, msg, _ = check_code_bloat(tmp_path, [src], ratchet="no_such_ratchet.json")
+    assert not ok_missing and "缺失" in msg
+
+
+def test_scheduler_runs_declarative_builtins_and_graceful_skip(tmp_path: Path):
+    src = tmp_path / "src"
+    src.mkdir()
+    (tmp_path / ".gitignore").write_text(".env\n", encoding="utf-8")
+    (src / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    manifest = validate_manifest(
+        _base_manifest([
+            {"id": "bloat", "builtin": "code_bloat"},
+            {"id": "secrets", "builtin": "secrets_guard"},
+            {"id": "ast", "builtin": "ast_grep"},
+            {"id": "knip", "builtin": "knip"},
+            {"id": "jscpd", "builtin": "jscpd"},
+        ])
+    )
+    sched = run_gates_parallel(manifest["gates"], tmp_path, serial=True)
+    assert sched.all_passed is True
+    assert sched.fail_fast_triggered is False
+    by_id = {r.id: r for r in sched.results}
+    assert by_id["bloat"].passed and not by_id["bloat"].skipped
+    assert by_id["secrets"].passed and not by_id["secrets"].skipped
+    assert by_id["ast"].passed and by_id["ast"].skipped
+    assert by_id["knip"].passed and by_id["knip"].skipped
+    assert by_id["jscpd"].passed and by_id["jscpd"].skipped
+
+    # Strict mode upgrades missing config/tools from SKIP to FAIL
+    sched_strict = run_gates_parallel(manifest["gates"], tmp_path, serial=True, strict=True)
+    assert sched_strict.all_passed is False
+    strict_by_id = {r.id: r for r in sched_strict.results}
+    assert not strict_by_id["ast"].passed and not strict_by_id["ast"].skipped
+
+
+def test_shacl_explicit_missing_shapes_fails_and_knip_skips(tmp_path: Path):
+    res = run_shacl_gate(tmp_path / "data.ttl", tmp_path / "missing_shapes.ttl", explicit_shapes=True)
+    assert not res.passed and not res.skipped
+
+    knip_res = run_knip_gate(tmp_path)
+    assert knip_res.passed and knip_res.skipped
+
+    knip_strict = run_knip_gate(tmp_path, strict=True)
+    assert not knip_strict.passed and not knip_strict.skipped
+
+
+def test_audit_cli_reads_manifest_and_json_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    manifest_data = _base_manifest([
+        {"id": "ast", "builtin": "ast_grep"},
+        {"id": "knip", "builtin": "knip"},
+        {"id": "jscpd", "builtin": "jscpd"},
+    ])
+    (tmp_path / "gate_manifest.json").write_text(json.dumps(manifest_data), encoding="utf-8")
+
+    rc = cli_main(["audit", "--repo", str(tmp_path), "--json"])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["passed"] is True
+    assert [g["gate"] for g in out["gates"]] == ["ast_grep", "knip", "jscpd"]
+
+    # Strict audit fails when configs are absent
+    rc_strict = cli_main(["audit", "--repo", str(tmp_path), "--strict", "--json"])
+    assert rc_strict == 1
+    out_strict = json.loads(capsys.readouterr().out)
+    assert out_strict["passed"] is False
+
+    # Direct API check with manifest
+    api_res = run_project_audits(tmp_path, manifest=validate_manifest(manifest_data))
+    assert len(api_res) == 3

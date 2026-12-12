@@ -12,6 +12,13 @@ SUPPORTED_STACKS = frozenset(
     {"fullstack_python_vite", "pure_python", "node_ts_vite", "go_docker", "custom"}
 )
 SUPPORTED_TIERS = frozenset({"static", "heavy", "e2e", "perf"})
+SUPPORTED_BUILTINS = frozenset(
+    {"code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl", "knip", "jscpd"}
+)
+BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
+    "i18n_parity": ("primary_file", "secondary_file"),
+    "shacl": ("data_ttl", "shapes_ttl"),
+}
 
 
 class ManifestError(ValueError):
@@ -133,10 +140,33 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
         seen_ids.add(gid)
 
         cmd = g.get("cmd")
-        if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
-            raise ManifestError(f"gates[{idx}].cmd must be a non-empty list of strings")
+        builtin = g.get("builtin")
+        if cmd is not None and builtin is not None:
+            raise ManifestError(f"gates[{idx}] cannot specify both 'cmd' and 'builtin'")
+        if cmd is None and builtin is None:
+            raise ManifestError(f"gates[{idx}] must specify either 'cmd' or 'builtin'")
 
-        tier = str(g.get("tier", "heavy"))
+        config: dict[str, Any] = {}
+        if cmd is not None:
+            if not isinstance(cmd, list) or not cmd or not all(isinstance(c, str) for c in cmd):
+                raise ManifestError(f"gates[{idx}].cmd must be a non-empty list of strings")
+            default_tier = "heavy"
+        else:
+            if not isinstance(builtin, str) or builtin not in SUPPORTED_BUILTINS:
+                raise ManifestError(f"gates[{idx}].builtin invalid: {builtin!r}")
+            config_raw = g.get("config", {})
+            if config_raw is None:
+                config_raw = {}
+            if not isinstance(config_raw, dict):
+                raise ManifestError(f"gates[{idx}].config must be an object")
+            for req_key in BUILTIN_REQUIRED_CONFIG.get(builtin, ()):
+                val = config_raw.get(req_key)
+                if not isinstance(val, str) or not val.strip():
+                    raise ManifestError(f"gates[{idx}].config.{req_key} must be a non-empty string")
+            config = dict(config_raw)
+            default_tier = "static"
+
+        tier = str(g.get("tier", default_tier))
         if tier not in SUPPORTED_TIERS:
             raise ManifestError(f"gates[{idx}].tier invalid: {tier!r}")
 
@@ -165,7 +195,9 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "tier": tier,
                 "domains": list(g_domains),
                 "cwd": str(g.get("cwd", ".")),
-                "cmd": list(cmd),
+                "cmd": list(cmd) if cmd is not None else None,
+                "builtin": builtin,
+                "config": config,
                 "env": dict(env),
                 "locks": list(locks),
                 "depends_on": list(depends_on),

@@ -68,7 +68,11 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "cmd"],
+        "required": ["id"],
+        "oneOf": [
+          { "required": ["cmd"] },
+          { "required": ["builtin"] }
+        ],
         "additionalProperties": true,
         "properties": {
           "id": {
@@ -96,6 +100,24 @@
             "type": "array",
             "minItems": 1,
             "items": { "type": "string" }
+          },
+          "builtin": {
+            "type": "string",
+            "enum": [
+              "code_bloat",
+              "i18n_parity",
+              "secrets_guard",
+              "ast_grep",
+              "shacl",
+              "knip",
+              "jscpd"
+            ],
+            "description": "Built-in GateKit static/audit gate name (mutually exclusive with cmd)."
+          },
+          "config": {
+            "type": "object",
+            "default": {},
+            "description": "Declarative configuration parameters for a builtin gate."
           },
           "env": {
             "type": "object",
