@@ -267,6 +267,22 @@ def run_doctor(
                 detail=f"not installed ({tool_name} gate will SKIP unless --strict)",
             ))
 
+    # 8b. vulture (optional Python dead-code audit)
+    v_bin = find_tool_binary("vulture", "vulture", "VULTURE_BIN")
+    if v_bin:
+        checks.append(DoctorCheck(
+            name="vulture",
+            status="ok",
+            detail=_probe_version([str(v_bin), "--version"]),
+            path=str(v_bin),
+        ))
+    else:
+        checks.append(DoctorCheck(
+            name="vulture",
+            status="warn",
+            detail="not installed (vulture gate will SKIP unless --strict)",
+        ))
+
     # 9. Antigravity hook
     hook_file = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME / "hooks.json"
     if hook_file.is_file():

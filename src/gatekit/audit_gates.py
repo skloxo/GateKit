@@ -318,7 +318,69 @@ def run_jscpd_gate(
     )
 
 
-AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd"})
+AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture"})
+
+
+def _find_vulture_cmd() -> list[str] | None:
+    import importlib.util
+    import sys
+
+    vbin = find_tool_binary("vulture", "vulture", "VULTURE_BIN")
+    if vbin:
+        return [str(vbin)]
+    if importlib.util.find_spec("vulture") is not None:
+        return [sys.executable, "-m", "vulture"]
+    return None
+
+
+def run_vulture_gate(
+    project_root: Path,
+    *,
+    targets: list[str] | None = None,
+    min_confidence: int = 80,
+    ignore_names: list[str] | None = None,
+    strict: bool = False,
+) -> AuditGateResult:
+    """Run Vulture Python dead-code audit on configured or auto-detected Python dirs."""
+    t0 = time.perf_counter()
+    cmd_base = _find_vulture_cmd()
+    if cmd_base is None:
+        return AuditGateResult(
+            gate="vulture",
+            passed=not strict,
+            errors=1 if strict else 0,
+            skipped=not strict,
+            skip_reason="" if strict else "vulture not installed",
+            summary="missing vulture binary" if strict else "",
+        )
+    root = Path(project_root).resolve()
+    scan_dirs = [root / t for t in targets if (root / t).exists()] if targets else [
+        root / d for d in ("backend", "src") if (root / d).is_dir() and any((root / d).rglob("*.py"))
+    ]
+    if not scan_dirs:
+        return AuditGateResult(
+            gate="vulture",
+            passed=not strict,
+            errors=1 if strict else 0,
+            skipped=not strict,
+            skip_reason="" if strict else "no Python targets",
+            summary="no Python targets" if strict else "",
+        )
+    cmd = [*cmd_base, *[str(d) for d in scan_dirs], "--min-confidence", str(int(min_confidence))]
+    if ignore_names:
+        cmd.extend(["--ignore-names", ",".join(ignore_names)])
+    res = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    dt = round(time.perf_counter() - t0, 3)
+    findings = [ln.strip() for ln in (res.stdout or "").splitlines() if ln.strip()]
+    ok = res.returncode == 0
+    return AuditGateResult(
+        gate="vulture",
+        passed=ok,
+        errors=0 if ok else max(1, len(findings)),
+        duration_s=dt,
+        summary="clean" if ok else f"unused_items={max(1, len(findings))}",
+        details=findings[:15] if findings else ([res.stderr.strip()[:240]] if not ok and res.stderr.strip() else []),
+    )
 
 
 def run_shared_registry_gate(
@@ -326,56 +388,17 @@ def run_shared_registry_gate(
     manifest: dict[str, Any] | None,
 ) -> AuditGateResult:
     """Check repo files against declarative shared_registry anti-handroll patterns."""
-    import re
-    from .git_utils import match_any_glob, normalize_rel_path
+    from .shared_registry import scan_shared_registry
 
-    t0 = time.perf_counter()
-    registry = (manifest or {}).get("shared_registry") or []
-    if not registry:
-        return AuditGateResult(gate="shared_registry", passed=True, skipped=True, skip_reason="no shared_registry")
-
-    root = Path(project_root).resolve()
-    skip_dirs = {".git", "node_modules", "dist", "build", ".venv", "__pycache__", ".pytest_cache"}
-    compiled = [
-        (
-            item,
-            [re.compile(p) for p in item["forbid_patterns"]],
-            normalize_rel_path(item["component"]),
-            [normalize_rel_path(e) for e in item.get("exclude", [])],
-        )
-        for item in registry
-    ]
-    details: list[str] = []
-    hits = 0
-    for fpath in root.rglob("*"):
-        if not fpath.is_file() or any(part in skip_dirs for part in fpath.parts):
-            continue
-        rel = normalize_rel_path(str(fpath.relative_to(root)))
-        text: str | None = None
-        for item, regexes, comp_rel, excludes in compiled:
-            if rel == comp_rel or (excludes and match_any_glob(rel, excludes)):
-                continue
-            if not match_any_glob(rel, item.get("paths", ["**/*"])):
-                continue
-            if text is None:
-                try:
-                    text = fpath.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    break
-            for ln_no, line in enumerate(text.splitlines(), 1):
-                if any(rx.search(line) for rx in regexes):
-                    hits += 1
-                    if len(details) < 15:
-                        details.append(f"[{item['id']}] {rel}:{ln_no} -> reuse {item['component']} ({item['message']})")
-                    break
-
-    dt = round(time.perf_counter() - t0, 3)
+    skipped, hits, dt, summary, details, skip_reason = scan_shared_registry(project_root, manifest)
     return AuditGateResult(
         gate="shared_registry",
         passed=hits == 0,
         errors=hits,
+        skipped=skipped,
+        skip_reason=skip_reason,
         duration_s=dt,
-        summary="clean" if hits == 0 else f"violations={hits}",
+        summary=summary,
         details=details,
     )
 
@@ -387,6 +410,7 @@ def run_project_audits(
     shapes_ttl: Path | None = None,
     include_jscpd: bool = False,
     include_knip: bool = False,
+    include_vulture: bool = False,
     manifest: dict[str, Any] | None = None,
     strict: bool = False,
 ) -> list[AuditGateResult]:
@@ -432,6 +456,16 @@ def run_project_audits(
                         strict=strict,
                     )
                 )
+            elif bname == "vulture":
+                results.append(
+                    run_vulture_gate(
+                        project_root,
+                        targets=cfg.get("targets"),
+                        min_confidence=int(cfg.get("min_confidence", 80)),
+                        ignore_names=cfg.get("ignore_names"),
+                        strict=strict,
+                    )
+                )
 
     # Zero-config fallback or explicit CLI flags not already declared in manifest
     if not results:
@@ -443,6 +477,8 @@ def run_project_audits(
         results.append(run_knip_gate(project_root, strict=strict))
     if include_jscpd and "jscpd" not in seen_types:
         results.append(run_jscpd_gate(project_root, strict=strict))
+    if include_vulture and "vulture" not in seen_types:
+        results.append(run_vulture_gate(project_root, strict=strict))
     if manifest and manifest.get("shared_registry"):
         results.append(run_shared_registry_gate(project_root, manifest))
     return results

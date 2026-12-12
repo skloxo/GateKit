@@ -86,6 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_au.add_argument("--shapes-ttl", default=None, help="Optional SHACL shapes.ttl")
     p_au.add_argument("--knip", action="store_true", help="Include Knip unused code/dependency check")
     p_au.add_argument("--jscpd", action="store_true", help="Include jscpd duplication ratchet check")
+    p_au.add_argument("--vulture", action="store_true", help="Include Vulture Python dead-code check")
     p_au.add_argument("--strict", action="store_true", help="Fail instead of skipping when tools or configs are missing")
     p_au.add_argument("--json", action="store_true", help="Emit JSON output")
     p_au.set_defaults(func=_cmd_audit)

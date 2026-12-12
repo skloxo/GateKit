@@ -270,6 +270,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         shapes_ttl=shapes_ttl,
         include_jscpd=bool(args.jscpd),
         include_knip=bool(args.knip),
+        include_vulture=bool(getattr(args, "vulture", False)),
         manifest=manifest,
         strict=bool(args.strict),
     )
