@@ -82,7 +82,18 @@ def run_ast_grep_gate(
         timeout=60,
     )
     dt = round(time.perf_counter() - t0, 3)
-    items = json.loads(res.stdout) if res.stdout.strip().startswith("[") else []
+    raw_out = res.stdout.strip()
+    if res.returncode != 0 and not raw_out.startswith("["):
+        err_msg = (res.stderr or res.stdout or f"exit={res.returncode}").strip()
+        return AuditGateResult(
+            gate="ast_grep",
+            passed=False,
+            errors=1,
+            duration_s=dt,
+            summary=f"ast-grep error (exit={res.returncode})",
+            details=[err_msg[:300]],
+        )
+    items = json.loads(raw_out) if raw_out.startswith("[") else []
     errs, warns = [], 0
     for it in items:
         sev = str(it.get("severity", "error")).lower()
@@ -157,6 +168,22 @@ def run_shacl_gate(
     )
 
 
+def _find_node_tool_cmd(project_root: Path, work_dir: Path, bin_name: str) -> list[str] | None:
+    """Prefer local node_modules/.bin/<tool> or global binary before falling back to npx --yes."""
+    exe = f"{bin_name}.cmd" if sys.platform == "win32" else bin_name
+    for base in (work_dir, project_root, project_root / "frontend"):
+        local_bin = base / "node_modules" / ".bin" / exe
+        if local_bin.is_file():
+            return [str(local_bin)]
+    global_bin = shutil.which(exe) or shutil.which(bin_name)
+    if global_bin:
+        return [global_bin]
+    npx = shutil.which("npx.cmd" if sys.platform == "win32" else "npx")
+    if npx:
+        return [npx, "--yes", bin_name]
+    return None
+
+
 def run_knip_gate(
     project_root: Path,
     *,
@@ -183,13 +210,13 @@ def run_knip_gate(
             return AuditGateResult("knip", True, skipped=True, skip_reason="no knip.json")
         work_dir, cfg = hit
 
-    npx = shutil.which("npx.cmd" if sys.platform == "win32" else "npx")
-    if not npx:
+    tool_cmd = _find_node_tool_cmd(project_root, work_dir, "knip")
+    if not tool_cmd:
         if strict:
-            return AuditGateResult("knip", False, errors=1, summary="npx not found")
-        return AuditGateResult("knip", True, skipped=True, skip_reason="npx not found")
+            return AuditGateResult("knip", False, errors=1, summary="knip/npx not found")
+        return AuditGateResult("knip", True, skipped=True, skip_reason="knip/npx not found")
 
-    cmd = [npx, "--yes", "knip", "--reporter", "json", "--config", str(cfg), *(args or [])]
+    cmd = [*tool_cmd, "--reporter", "json", "--config", str(cfg), *(args or [])]
     t0 = time.perf_counter()
     res = subprocess.run(
         cmd,
@@ -245,15 +272,15 @@ def run_jscpd_gate(
         if explicit_cfg or strict:
             return AuditGateResult("jscpd", False, errors=1, summary=f"missing config: {cfg_rel}")
         return AuditGateResult("jscpd", True, skipped=True, skip_reason=f"no {cfg_rel}")
-    npx = shutil.which("npx.cmd" if sys.platform == "win32" else "npx")
-    if not npx:
+    tool_cmd = _find_node_tool_cmd(project_root, project_root, "jscpd")
+    if not tool_cmd:
         if strict:
-            return AuditGateResult("jscpd", False, errors=1, summary="npx not found")
-        return AuditGateResult("jscpd", True, skipped=True, skip_reason="npx not found")
+            return AuditGateResult("jscpd", False, errors=1, summary="jscpd/npx not found")
+        return AuditGateResult("jscpd", True, skipped=True, skip_reason="jscpd/npx not found")
 
     t0 = time.perf_counter()
     res = subprocess.run(
-        [npx, "--yes", "jscpd", "--config", str(cfg), "--silent"],
+        [*tool_cmd, "--config", str(cfg), "--silent"],
         cwd=str(project_root),
         capture_output=True,
         text=True,

@@ -157,3 +157,39 @@ def test_cli_version_flag(capsys: pytest.CaptureFixture[str]):
     assert exc.value.code == 0
     out = capsys.readouterr().out
     assert "gatekit 0.2.0" in out
+
+
+def test_tree_fingerprint_is_commit_invariant(tmp_path: Path):
+    import subprocess
+    from gatekit import compute_tree_fingerprint, find_git_executable
+
+    git = find_git_executable()
+    subprocess.run([git, "init"], cwd=tmp_path, check=True, capture_output=True)
+    subprocess.run([git, "config", "user.email", "t@example.com"], cwd=tmp_path, check=True)
+    subprocess.run([git, "config", "user.name", "Test"], cwd=tmp_path, check=True)
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run([git, "add", "app.py"], cwd=tmp_path, check=True)
+    subprocess.run([git, "commit", "-m", "init"], cwd=tmp_path, check=True, capture_output=True)
+
+    # Edit file, compute fingerprint BEFORE commit, then commit without changing file bytes
+    (tmp_path / "app.py").write_text("x = 2\n", encoding="utf-8")
+    fp_before_commit = compute_tree_fingerprint(tmp_path)
+    subprocess.run([git, "add", "app.py"], cwd=tmp_path, check=True)
+    subprocess.run([git, "commit", "-m", "update"], cwd=tmp_path, check=True, capture_output=True)
+    fp_after_commit = compute_tree_fingerprint(tmp_path)
+    assert fp_before_commit == fp_after_commit
+
+
+def test_ast_grep_invalid_yaml_fails_instead_of_silent_pass(tmp_path: Path):
+    from gatekit.audit_gates import find_tool_binary, run_ast_grep_gate
+
+    if find_tool_binary("ast-grep", "ast-grep", "AST_GREP_BIN") is None:
+        pytest.skip("ast-grep binary not installed")
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (tmp_path / "sgconfig.yml").write_text("ruleDirs:\n  - rules\n", encoding="utf-8")
+    (rules / "broken.yml").write_text("id: broken\nrule: [invalid_yaml\n", encoding="utf-8")
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+
+    res = run_ast_grep_gate(tmp_path, targets=["."])
+    assert res.passed is False and not res.skipped

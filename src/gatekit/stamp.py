@@ -43,8 +43,10 @@ def compute_tree_fingerprint(
     *,
     ignore_paths: tuple[str, ...] = (DEFAULT_SUMMARY_PATH,),
 ) -> str:
-    """Compute sha256(HEAD commit + sorted git status --porcelain + diff & untracked content hash).
+    """Compute a pure working-tree content sha256 across all non-ignored tracked & untracked files.
 
+    Commit-invariant: committing identical file contents does NOT perturb the fingerprint
+    (eliminating false-positive tree_fingerprint mismatches between verify and git commit).
     Excludes the QA stamp summary file itself so writing reports/summary.json does not
     perturb the fingerprint in repositories that do not gitignore reports/.
     """
@@ -56,71 +58,41 @@ def compute_tree_fingerprint(
         err = inside.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"Not a git repository: {root} ({err})")
 
-    head_res = _run_git_bytes(root, ["rev-parse", "HEAD"])
-    has_head = head_res.returncode == 0
-    head_sha = head_res.stdout.decode("utf-8", errors="replace").strip() if has_head else "NO_HEAD"
+    ls_res = _run_git_bytes(root, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+    if ls_res.returncode != 0:
+        err = ls_res.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git ls-files failed: {err}")
 
-    status_res = _run_git_bytes(root, ["status", "--porcelain", "-uall"])
-    if status_res.returncode != 0:
-        err = status_res.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"git status --porcelain failed: {err}")
-
-    raw_lines = status_res.stdout.decode("utf-8", errors="replace").splitlines()
-    filtered_porcelain: list[str] = []
-    untracked_files: list[str] = []
-
-    for line in raw_lines:
-        if len(line) < 4:
-            continue
-        code = line[:2]
-        path_part = line[3:]
-        # Handle renames: "R  old -> new"
-        if " -> " in path_part:
-            path_check = path_part.split(" -> ", 1)[1]
-        else:
-            path_check = path_part
-        if _should_ignore_path(path_check, ignore_norm):
-            continue
-        norm_line = f"{code} {normalize_rel_path(path_part)}"
-        filtered_porcelain.append(norm_line)
-        if code == "??":
-            untracked_files.append(normalize_rel_path(path_check))
-
-    filtered_porcelain.sort()
-    untracked_files.sort()
-
-    diff_hasher = hashlib.sha256()
-    if has_head:
-        diff_res = _run_git_bytes(root, ["diff", "HEAD"])
-        if diff_res.returncode != 0:
-            err = diff_res.stderr.decode("utf-8", errors="replace").strip()
-            raise RuntimeError(f"git diff HEAD failed: {err}")
-        diff_hasher.update(b"DIFF_HEAD\n")
-        diff_hasher.update(diff_res.stdout)
-    else:
-        for label, cmd in ((b"DIFF_CACHED\n", ["diff", "--cached"]), (b"DIFF_WT\n", ["diff"])):
-            dr = _run_git_bytes(root, cmd)
-            diff_hasher.update(label)
-            diff_hasher.update(dr.stdout)
-
-    # Include untracked file contents so editing an untracked file invalidates the fingerprint
-    for u_rel in untracked_files:
-        u_path = root / u_rel
-        diff_hasher.update(f"\nUNTRACKED:{u_rel}\n".encode("utf-8"))
-        if u_path.is_file():
-            try:
-                diff_hasher.update(u_path.read_bytes())
-            except OSError:
-                diff_hasher.update(b"<UNREADABLE>")
-
-    diff_digest = diff_hasher.hexdigest()
+    raw_paths = [p.decode("utf-8", errors="replace") for p in ls_res.stdout.split(b"\x00") if p]
+    rel_paths = sorted({
+        normalize_rel_path(p)
+        for p in raw_paths
+        if normalize_rel_path(p) and not _should_ignore_path(p, ignore_norm)
+    })
 
     final_hasher = hashlib.sha256()
-    final_hasher.update(f"HEAD:{head_sha}\n".encode("utf-8"))
-    final_hasher.update("PORCELAIN:\n".encode("utf-8"))
-    for line in filtered_porcelain:
-        final_hasher.update(f"{line}\n".encode("utf-8"))
-    final_hasher.update(f"DIFF_SHA256:{diff_digest}\n".encode("utf-8"))
+    final_hasher.update(b"GATEKIT_CONTENT_TREE_V2\n")
+    for rel in rel_paths:
+        fpath = root / rel
+        if fpath.is_symlink():
+            try:
+                link_target = os.readlink(fpath)
+            except OSError:
+                link_target = "<UNREADABLE_SYMLINK>"
+            final_hasher.update(f"L:{rel}\0{link_target}\n".encode("utf-8", errors="replace"))
+        elif fpath.is_file():
+            final_hasher.update(f"F:{rel}\0".encode("utf-8"))
+            try:
+                data = fpath.read_bytes()
+                final_hasher.update(str(len(data)).encode("ascii"))
+                final_hasher.update(b":")
+                final_hasher.update(data)
+            except OSError:
+                final_hasher.update(b"<UNREADABLE>")
+            final_hasher.update(b"\n")
+        else:
+            # Tracked file deleted from working tree
+            final_hasher.update(f"D:{rel}\n".encode("utf-8"))
     return final_hasher.hexdigest()
 
 
