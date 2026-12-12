@@ -111,3 +111,60 @@ def test_record_metric_concurrent_appends_intact(tmp_path: Path, monkeypatch):
 
     rows = load_metrics(mpath)
     assert len(rows) == 20
+
+
+def test_feedback_cli_and_hook_telemetry_in_stats(tmp_path: Path, capsys, monkeypatch):
+    import subprocess
+    from gatekit.hooks import ast_guard_hook
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    monkeypatch.setenv("GATEKIT_METRICS_PATH", str(mpath))
+
+    # 1. Record 1 verify run + 2 feedback entries
+    record_metric(command="verify", project="grid", mode="auto", passed=True, duration_s=3.5, metrics_path=mpath)
+    rc_fb = cli_main([
+        "feedback",
+        "--project", "grid",
+        "--recall", "5",
+        "--fp", "1",
+        "--friction", "4",
+        "--note", "caught tsc issue",
+        "--json",
+    ])
+    assert rc_fb == 0
+    fb_out = json.loads(capsys.readouterr().out)
+    assert fb_out["recorded"] is True
+
+    # 2. Simulate ast_guard_hook post-tool violation
+    proj_dir = tmp_path / "grid"
+    proj_dir.mkdir()
+    (proj_dir / "sgconfig.yml").write_text("ruleDirs: []\n", encoding="utf-8")
+    target_py = proj_dir / "app.py"
+    target_py.write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(ast_guard_hook, "_find_ast_grep", lambda: Path("/usr/bin/ast-grep"))
+    monkeypatch.setattr(
+        ast_guard_hook.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[0], 0,
+            stdout=json.dumps([{"severity": "error", "ruleId": "no-raw", "range": {"start": {"line": 0}}, "message": "bad"}]),
+            stderr="",
+        ),
+    )
+    ast_guard_hook.handle_post_tool({"toolCall": {"name": "edit_file", "arguments": {"Path": str(target_py)}}})
+
+    rc_st = cli_main(["stats", "--project", "grid", "--json"])
+    assert rc_st == 0
+    stats = json.loads(capsys.readouterr().out)
+    ov = stats["overall"]
+    assert ov["runs"] == 1
+    assert ov["pass_rate"] == 1.0
+    assert ov["hook_events"] == 1
+    assert ov["hook_blocked"] == 1
+    assert ov["feedback_count"] == 1
+    assert ov["avg_recall"] == 5.0
+    assert ov["total_fp"] == 1
+    assert ov["avg_friction"] == 4.0
+    assert ov["latest_note"] == "caught tsc issue"

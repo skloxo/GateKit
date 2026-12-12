@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +111,32 @@ def _find_ast_grep() -> Path | None:
     return Path(found) if found else None
 
 
+def _record_hook_metric(project: str, passed: bool, errors_count: int, duration_s: float) -> None:
+    """Append one stdlib-only hook telemetry line to metrics.jsonl (fail-open)."""
+    if os.environ.get("GATEKIT_DISABLE_METRICS", "").strip() in {"1", "true", "yes"}:
+        return
+    env_path = os.environ.get("GATEKIT_METRICS_PATH", "").strip()
+    target = Path(env_path).expanduser() if env_path else (Path.home() / ".gemini" / "gatekit" / "metrics.jsonl")
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "command": "hook",
+        "project": project or "unknown",
+        "mode": "post_tool",
+        "passed": bool(passed),
+        "duration_s": round(float(duration_s), 3),
+        "gates_total": 1,
+        "gates_passed": 1 if passed else 0,
+        "gates_failed": 0 if passed else errors_count,
+        "gates_skipped": 0,
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
 def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
     target = _extract_edited_path(payload)
     if target is None or not target.is_file() or target.suffix.lower() not in CODE_SUFFIXES:
@@ -120,6 +148,7 @@ def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
     if sg is None:
         return {}
 
+    t0 = time.perf_counter()
     res = subprocess.run(
         [str(sg), "scan", "-c", str(cfg), "--json=compact", str(target.resolve())],
         cwd=str(cfg.parent),
@@ -129,6 +158,7 @@ def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
         errors="replace",
         timeout=2.0,
     )
+    dt = time.perf_counter() - t0
     items = json.loads(res.stdout) if res.stdout.strip().startswith("[") else []
     errs: list[str] = []
     for it in items:
@@ -140,6 +170,8 @@ def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
         errs.append(f"[{rule_id}] {target.name}:{ln} -> {msg}")
         if len(errs) >= MAX_FINDINGS:
             break
+
+    _record_hook_metric(cfg.parent.name, passed=(len(errs) == 0), errors_count=len(errs), duration_s=dt)
 
     state_path = _session_state_path(payload)
     state = _read_json_safe(state_path)

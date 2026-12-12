@@ -15,7 +15,7 @@ from .diff_classifier import classify_repo, select_gates_for_classification
 from .doctor import run_doctor
 from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
 from .manifest import ManifestError, load_manifest, read_local_version
-from .metrics import compute_stats, format_stats_text, load_metrics, record_metric
+from .metrics import compute_stats, format_stats_text, load_metrics, record_feedback, record_metric
 from .release_guard import drift_watch, verify_release_readiness
 from .scaffold import scaffold_project
 from .scheduler import run_gates_parallel
@@ -345,4 +345,36 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         print(json.dumps(stats, ensure_ascii=False, indent=2))
     else:
         print(format_stats_text(stats))
+    return 0
+
+
+def _cmd_feedback(args: argparse.Namespace) -> int:
+    try:
+        written = record_feedback(
+            project=args.project,
+            recall=args.recall,
+            fp=args.fp,
+            friction=args.friction,
+            note=args.note or "",
+            metrics_path=args.metrics_path,
+        )
+    except ValueError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+    payload = {
+        "recorded": written is not None,
+        "path": str(written) if written else None,
+        "project": args.project,
+        "recall": args.recall,
+        "fp": args.fp,
+        "friction": args.friction,
+        "note": (args.note or "").strip(),
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(
+            f">>> GateKit Feedback [{args.project}] "
+            f"recall={args.recall}/5 fp={args.fp} friction={args.friction}/5"
+        )
     return 0

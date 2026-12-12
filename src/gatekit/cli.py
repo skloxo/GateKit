@@ -10,6 +10,7 @@ from .cli_commands import (
     _cmd_audit,
     _cmd_doctor,
     _cmd_drift_watch,
+    _cmd_feedback,
     _cmd_hook,
     _cmd_init,
     _cmd_release_check,
@@ -122,6 +123,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_st.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
     p_st.add_argument("--json", action="store_true", help="Emit JSON output")
     p_st.set_defaults(func=_cmd_stats)
+
+    # feedback (Agent 4-dimension rating ingestion)
+    p_fb = sub.add_parser("feedback", help="Record Agent 4-dimension rating (recall/fp/friction) to telemetry")
+    p_fb.add_argument("--project", required=True, help="Target project name")
+    p_fb.add_argument("--recall", type=int, required=True, help="Recall score (1-5)")
+    p_fb.add_argument("--fp", type=int, default=0, help="False positive count (>=0)")
+    p_fb.add_argument("--friction", type=int, required=True, help="Onboarding/usage smoothness (1-5)")
+    p_fb.add_argument("--note", default="", help="Optional short feedback note")
+    p_fb.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
+    p_fb.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_fb.set_defaults(func=_cmd_feedback)
 
     return parser
 

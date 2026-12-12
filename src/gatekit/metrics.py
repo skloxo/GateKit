@@ -111,6 +111,45 @@ def record_metric(
         return None
 
 
+def record_feedback(
+    *,
+    project: str,
+    recall: int,
+    fp: int,
+    friction: int,
+    note: str = "",
+    metrics_path: str | Path | None = None,
+) -> Path | None:
+    """Append an Agent 4-dimension evaluation record to local JSONL (fail-open)."""
+    if not (1 <= int(recall) <= 5):
+        raise ValueError("recall must be between 1 and 5")
+    if int(fp) < 0:
+        raise ValueError("fp must be >= 0")
+    if not (1 <= int(friction) <= 5):
+        raise ValueError("friction must be between 1 and 5")
+    if os.environ.get("GATEKIT_DISABLE_METRICS", "").strip() in {"1", "true", "yes"}:
+        return None
+    target = resolve_metrics_path(metrics_path)
+    entry: dict[str, Any] = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "command": "feedback",
+        "project": project or "unknown",
+        "passed": True,
+        "duration_s": 0.0,
+        "recall": int(recall),
+        "fp": int(fp),
+        "friction": int(friction),
+        "note": note.strip()[:240],
+    }
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with _locked_append_handle(target) as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        return target
+    except Exception:
+        return None
+
+
 def _parse_ts(raw: str) -> datetime | None:
     if not raw:
         return None
@@ -162,11 +201,21 @@ def _percentile(values: list[float], pct: float) -> float:
 
 
 def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    total = len(rows)
-    passed_n = sum(1 for r in rows if r.get("passed") is True)
-    durations = [float(r.get("duration_s", 0.0)) for r in rows]
-    statics = [float(r["static_duration_s"]) for r in rows if r.get("static_duration_s") is not None]
-    heavies = [float(r["heavy_duration_s"]) for r in rows if r.get("heavy_duration_s") is not None]
+    run_rows = [r for r in rows if r.get("command") not in {"feedback", "hook"}]
+    hook_rows = [r for r in rows if r.get("command") == "hook"]
+    fb_rows = [r for r in rows if r.get("command") == "feedback"]
+
+    total = len(run_rows)
+    passed_n = sum(1 for r in run_rows if r.get("passed") is True)
+    durations = [float(r.get("duration_s", 0.0)) for r in run_rows]
+    statics = [float(r["static_duration_s"]) for r in run_rows if r.get("static_duration_s") is not None]
+    heavies = [float(r["heavy_duration_s"]) for r in run_rows if r.get("heavy_duration_s") is not None]
+
+    recalls = [int(r["recall"]) for r in fb_rows if r.get("recall") is not None]
+    fps = [int(r["fp"]) for r in fb_rows if r.get("fp") is not None]
+    frictions = [int(r["friction"]) for r in fb_rows if r.get("friction") is not None]
+    notes = [str(r["note"]).strip() for r in fb_rows if str(r.get("note") or "").strip()]
+
     return {
         "runs": total,
         "passed": passed_n,
@@ -175,6 +224,13 @@ def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "p95_duration_s": _percentile(durations, 95),
         "p50_static_s": _percentile(statics, 50) if statics else None,
         "p50_heavy_s": _percentile(heavies, 50) if heavies else None,
+        "hook_events": len(hook_rows),
+        "hook_blocked": sum(1 for r in hook_rows if r.get("passed") is False),
+        "feedback_count": len(fb_rows),
+        "avg_recall": round(sum(recalls) / len(recalls), 2) if recalls else None,
+        "total_fp": sum(fps) if fps else 0,
+        "avg_friction": round(sum(frictions) / len(frictions), 2) if frictions else None,
+        "latest_note": notes[-1] if notes else "",
     }
 
 
@@ -209,7 +265,7 @@ def format_stats_text(stats: dict[str, Any]) -> str:
     """Format aggregated GateKit telemetry stats for terminal output."""
     ov = stats["overall"]
     lines = [f"=== GateKit Stats ({stats['metrics_path']}) ==="]
-    if ov["runs"] == 0:
+    if ov["runs"] == 0 and ov["hook_events"] == 0 and ov["feedback_count"] == 0:
         lines.append("  No telemetry records found yet.")
         return "\n".join(lines)
     rate_pct = ov["pass_rate"] * 100.0
@@ -217,6 +273,13 @@ def format_stats_text(stats: dict[str, Any]) -> str:
         f"  Overall: runs={ov['runs']} pass={ov['passed']} ({rate_pct:.1f}%) "
         f"P50={ov['p50_duration_s']:.2f}s P95={ov['p95_duration_s']:.2f}s"
     )
+    if ov["hook_events"]:
+        lines.append(f"  Hook: events={ov['hook_events']} blocked={ov['hook_blocked']}")
+    if ov["feedback_count"]:
+        lines.append(
+            f"  Feedback: count={ov['feedback_count']} avg_recall={ov['avg_recall']} "
+            f"total_fp={ov['total_fp']} avg_friction={ov['avg_friction']}"
+        )
     if stats["by_command"]:
         cmd_str = ", ".join(f"{k}={v}" for k, v in sorted(stats["by_command"].items()))
         lines.append(f"  Commands: {cmd_str}")
@@ -224,8 +287,14 @@ def format_stats_text(stats: dict[str, Any]) -> str:
         p_rate = item["pass_rate"] * 100.0
         st = f" static_p50={item['p50_static_s']:.2f}s" if item["p50_static_s"] is not None else ""
         hv = f" heavy_p50={item['p50_heavy_s']:.2f}s" if item["p50_heavy_s"] is not None else ""
+        hk = f" hook={item['hook_blocked']}/{item['hook_events']}" if item["hook_events"] else ""
+        fb = (
+            f" fb={item['feedback_count']}(recall={item['avg_recall']},fp={item['total_fp']},friction={item['avg_friction']})"
+            if item["feedback_count"]
+            else ""
+        )
         lines.append(
             f"  - {item['project']}: runs={item['runs']} pass={p_rate:.1f}% "
-            f"P50={item['p50_duration_s']:.2f}s P95={item['p95_duration_s']:.2f}s{st}{hv}"
+            f"P50={item['p50_duration_s']:.2f}s P95={item['p95_duration_s']:.2f}s{st}{hv}{hk}{fb}"
         )
     return "\n".join(lines)
