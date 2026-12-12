@@ -152,11 +152,13 @@ def test_audit_cli_reads_manifest_and_json_output(tmp_path: Path, capsys: pytest
 
 
 def test_cli_version_flag(capsys: pytest.CaptureFixture[str]):
+    from gatekit import __version__
+
     with pytest.raises(SystemExit) as exc:
         cli_main(["--version"])
     assert exc.value.code == 0
     out = capsys.readouterr().out
-    assert "gatekit 0.2.0" in out
+    assert f"gatekit {__version__}" in out
 
 
 def test_tree_fingerprint_is_commit_invariant(tmp_path: Path):
