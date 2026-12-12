@@ -126,6 +126,9 @@ def install_antigravity_hook(
     plugin_json_path = plugin_dir / "plugin.json"
     hooks_json_path = plugin_dir / "hooks.json"
     readme_path = plugin_dir / "README.md"
+    rules_dir = plugin_dir / "rules"
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    rules_path = rules_dir / "AGENTS.md"
 
     _atomic_write_json(plugin_json_path, _build_plugin_json())
     _atomic_write_json(hooks_json_path, _build_hooks_json(py, dst_script))
@@ -133,6 +136,19 @@ def install_antigravity_hook(
         "# GateKit AST Guard\n\n"
         "Local Fail-Open Antigravity hook running single-file `ast-grep` checks on edited files.\n"
         "Managed via `gatekit hook install` / `gatekit hook uninstall`.\n",
+        encoding="utf-8",
+    )
+    rules_path.write_text(
+        "# GateKit Continuous Feedback Contract\n\n"
+        "Whenever you run `gatekit` (`verify` / `audit` / `init` / `release-check` / `drift-watch`) "
+        "or receive a `gatekit-guard` hook alert:\n"
+        "1. Actively observe real-world effectiveness: false positives, missed issues, latency/UX friction, "
+        "stack-detection gaps, or reusable gate opportunities.\n"
+        "2. When you spot a concrete defect, friction, or optimization idea, first check existing tasks to avoid duplicates, "
+        "then proactively file a structured task card into the GateKit backlog (see the `gatekit-ops` skill for project routing).\n"
+        "3. Always include 4 traceback fields in the card note: "
+        "`【触发场景】` (repo + command + duration), `【实际现象】` (exact output/error), "
+        "`【根因判断】` (verified fact vs hypothesis), and `【建议方向】` (minimal fix or enhancement).\n",
         encoding="utf-8",
     )
 
@@ -165,7 +181,7 @@ def install_antigravity_hook(
         plugin_dir=str(plugin_dir),
         config_updated=config_updated,
         dry_run_passed=dry_ok,
-        files=["plugin.json", "hooks.json", "scripts/ast_guard_hook.py", "README.md"],
+        files=["plugin.json", "hooks.json", "scripts/ast_guard_hook.py", "rules/AGENTS.md", "README.md"],
         message="installed and verified" if dry_ok else "installed but dry-run failed",
     )
 
