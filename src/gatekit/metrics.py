@@ -352,7 +352,10 @@ def _compute_rework_turns(run_rows: list[dict[str, Any]]) -> float | None:
 def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
     run_rows = [r for r in rows if r.get("command") not in {"feedback", "hook"}]
     hook_rows = [r for r in rows if r.get("command") == "hook"]
-    fb_rows = [r for r in rows if r.get("command") == "feedback"]
+    fb_rows = sorted(
+        (r for r in rows if r.get("command") == "feedback"),
+        key=lambda r: str(r.get("ts") or ""),
+    )
 
     total = len(run_rows)
     passed_n = sum(1 for r in run_rows if r.get("passed") is True)

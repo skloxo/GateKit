@@ -193,3 +193,20 @@ def test_digest_surfaces_escaped_defect_alert(tmp_path: Path, monkeypatch):
     assert len(esc) == 1
     assert esc[0]["target"] == "proj_e"
     assert esc[0]["categories"] == ["tsc"]
+
+
+def test_digest_low_smoothness_prefers_explicit_smoothness_over_legacy_friction():
+    # Mixed legacy inverted friction=1 + explicit smoothness=5 (out-of-order across shards) -> no false alert
+    records = [
+        {"ts": "2026-12-14T08:00:00+00:00", "command": "feedback", "project": "mixed", "recall": 5, "fp": 0, "smoothness": 5, "friction": 5},
+        {"ts": "2026-12-14T03:00:00+00:00", "command": "feedback", "project": "mixed", "recall": 5, "fp": 0, "friction": 1},
+        # Legacy-only project with low friction=2 still alerts
+        {"ts": "2026-12-14T03:00:00+00:00", "command": "feedback", "project": "legacy_low", "recall": 5, "fp": 0, "friction": 2},
+        # Explicit low smoothness=2 alerts
+        {"ts": "2026-12-14T08:00:00+00:00", "command": "feedback", "project": "explicit_low", "recall": 5, "fp": 0, "smoothness": 2},
+    ]
+    digest = compute_digest(records)
+    low_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "low_smoothness"}
+    assert "mixed" not in low_targets
+    assert "legacy_low" in low_targets
+    assert "explicit_low" in low_targets

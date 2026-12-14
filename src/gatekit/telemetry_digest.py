@@ -228,14 +228,15 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
 
     # 3. Feedback low score, FP > 0, escaped defects, or downward trend (recent 5 vs earlier)
     for proj, fb_rows in sorted(by_proj_fb.items()):
-        total_fp = sum(int(r.get("fp", 0) or 0) for r in fb_rows)
+        ordered_fb = sorted(fb_rows, key=lambda r: str(r.get("ts") or ""))
+        total_fp = sum(int(r.get("fp", 0) or 0) for r in ordered_fb)
         if total_fp > 0:
             for_gatekit.append({
                 "type": "false_positive",
                 "target": proj,
                 "message": f"Project `{proj}` reported {total_fp} false positive(s) in feedback.",
             })
-        escaped_cats = [str(r.get("escaped")).strip() for r in fb_rows if str(r.get("escaped") or "").strip()]
+        escaped_cats = [str(r.get("escaped")).strip() for r in ordered_fb if str(r.get("escaped") or "").strip()]
         if escaped_cats:
             cats_str = ", ".join(sorted(set(escaped_cats))[:5])
             for_gatekit.append({
@@ -245,8 +246,13 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "categories": sorted(set(escaped_cats)),
                 "message": f"Project `{proj}` logged {len(escaped_cats)} escaped defect(s) missed by GateKit ({cats_str}).",
             })
-        recalls = [int(r["recall"]) for r in fb_rows if r.get("recall") is not None]
-        smoothness_scores = [s for r in fb_rows if (s := extract_feedback_smoothness(r)) is not None]
+        recalls = [int(r["recall"]) for r in ordered_fb if r.get("recall") is not None]
+        explicit_smoothness = [int(r["smoothness"]) for r in ordered_fb if r.get("smoothness") is not None]
+        smoothness_scores = (
+            explicit_smoothness
+            if explicit_smoothness
+            else [s for r in ordered_fb if (s := extract_feedback_smoothness(r)) is not None]
+        )
         if recalls:
             recent = recalls[-5:]
             recent_avg = sum(recent) / len(recent)
