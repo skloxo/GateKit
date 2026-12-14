@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
+import socket
+import sys
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -91,6 +94,29 @@ def discover_extra_metrics_paths(*, wsl_users_root: Path | None = None) -> list[
     return found
 
 
+def _node_shard_filename() -> str:
+    """Build a conflict-free per-host, per-runtime shard filename for shared sync folders."""
+    host = re.sub(r"[^a-z0-9_-]+", "-", socket.gethostname().lower()).strip("-") or "node"
+    env_tag = "wsl" if _is_wsl() else ("win" if os.name == "nt" else sys.platform)
+    return f"metrics_{host}_{env_tag}.jsonl"
+
+
+def _resolve_shared_telemetry_dir() -> Path | None:
+    """Resolve optional shared telemetry directory via GATEKIT_METRICS_DIR or <projects.json>/telemetry/."""
+    env_dir = os.environ.get("GATEKIT_METRICS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    try:
+        from .drift_watch import discover_projects_json
+
+        cand = discover_projects_json().parent / "telemetry"
+        if cand.is_dir():
+            return cand
+    except Exception:
+        pass
+    return None
+
+
 def resolve_all_metrics_paths(
     metrics_path: str | Path | None = None,
     *,
@@ -98,7 +124,7 @@ def resolve_all_metrics_paths(
     auto_discover: bool = True,
     wsl_users_root: Path | None = None,
 ) -> list[Path]:
-    """Resolve primary + explicit extra + auto-discovered metrics paths (deduplicated)."""
+    """Resolve primary + shared telemetry shards + explicit extra + auto-discovered metrics paths."""
     candidates: list[Path] = [resolve_metrics_path(metrics_path)]
     if extra_metrics_paths:
         candidates.extend(Path(p).expanduser() for p in extra_metrics_paths if str(p).strip())
@@ -106,8 +132,15 @@ def resolve_all_metrics_paths(
         raw_env = os.environ.get("GATEKIT_EXTRA_METRICS_PATHS", "").strip()
         if raw_env:
             candidates.extend(Path(p.strip()).expanduser() for p in raw_env.split(os.pathsep) if p.strip())
-        if auto_discover and not os.environ.get("GATEKIT_METRICS_PATH", "").strip():
-            candidates.extend(discover_extra_metrics_paths(wsl_users_root=wsl_users_root))
+        if not os.environ.get("GATEKIT_METRICS_PATH", "").strip():
+            shared_dir = _resolve_shared_telemetry_dir()
+            if shared_dir is not None and shared_dir.is_dir():
+                candidates.extend(sorted(shared_dir.glob("metrics*.jsonl")))
+                local_legacy = Path.home() / ".gemini" / "gatekit" / "metrics.jsonl"
+                if local_legacy.is_file():
+                    candidates.append(local_legacy)
+            if auto_discover:
+                candidates.extend(discover_extra_metrics_paths(wsl_users_root=wsl_users_root))
     unique: list[Path] = []
     seen: set[str] = set()
     for p in candidates:
@@ -119,12 +152,15 @@ def resolve_all_metrics_paths(
 
 
 def resolve_metrics_path(metrics_path: str | Path | None = None) -> Path:
-    """Resolve the local JSONL telemetry path (never inside a project repo)."""
+    """Resolve the local or shared-sharded JSONL telemetry path (never inside a project repo)."""
     if metrics_path is not None:
         return Path(metrics_path).expanduser()
     env_path = os.environ.get("GATEKIT_METRICS_PATH", "").strip()
     if env_path:
         return Path(env_path).expanduser()
+    shared_dir = _resolve_shared_telemetry_dir()
+    if shared_dir is not None:
+        return shared_dir / _node_shard_filename()
     return Path.home() / ".gemini" / "gatekit" / "metrics.jsonl"
 
 

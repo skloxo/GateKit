@@ -182,6 +182,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"[GK-PROOF] {proj['name']} v{local_ver or '-'} | mode={mode} | "
             f"{gk_tag} {passed_n}/{len(sched.results)} | {sched.total_duration_s:.2f}s | stamp={stamp_fp}"
         )
+        print(
+            f"[GK-RATE] gatekit feedback --project {proj['name']} --recall <1-5> --fp <N> --friction <1-5> --note \"...\""
+        )
     return 0 if sched.all_passed else 1
 
 
@@ -231,6 +234,9 @@ def _cmd_release_check(args: argparse.Namespace) -> int:
         print(
             f"[GK-PROOF] {proj_name} v{res.local_version or '-'} | release-check | "
             f"{gk_tag} | base={res.base_ref or '-'}"
+        )
+        print(
+            f"[GK-RATE] gatekit feedback --project {proj_name} --recall <1-5> --fp <N> --friction <1-5> --note \"...\""
         )
     return 0 if res.ok else 1
 

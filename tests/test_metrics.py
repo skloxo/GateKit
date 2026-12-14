@@ -236,3 +236,27 @@ def test_discover_extra_metrics_paths_skips_system_users(tmp_path: Path):
     found = discover_extra_metrics_paths(wsl_users_root=tmp_path)
     assert len(found) == 1
     assert found[0].parts[-4] == "Alice"
+
+
+def test_shared_metrics_dir_sharding_and_aggregation(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    monkeypatch.delenv("GATEKIT_METRICS_PATH", raising=False)
+    monkeypatch.setenv("GATEKIT_METRICS_DIR", str(tmp_path))
+
+    # Simulate another node's pre-existing shard in the same synced directory
+    peer_shard = tmp_path / "metrics_node-b_win.jsonl"
+    peer_shard.write_text(
+        json.dumps({"ts": "2026-12-14T00:00:00+00:00", "command": "verify", "project": "grid", "passed": True, "duration_s": 3.0}) + "\n",
+        encoding="utf-8",
+    )
+
+    written = record_metric(command="verify", project="vk", mode="full", passed=True, duration_s=5.0)
+    assert written is not None
+    assert written.parent == tmp_path
+    assert written.name.startswith("metrics_") and written.name.endswith(".jsonl")
+
+    rc = cli_main(["stats", "--no-auto-discover", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    projs = {p["project"] for p in payload["by_project"]}
+    assert {"grid", "vk"}.issubset(projs)
