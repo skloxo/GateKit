@@ -365,3 +365,39 @@ def select_gates_for_classification(
             if "*" in g_domains or "all" in g_domains or not g_domains.isdisjoint(domain_set):
                 selected.append(g)
     return selected
+
+
+def parse_only_gate_ids(raw_values: list[str] | None) -> list[str]:
+    """Parse repeatable/comma-separated --only gate IDs while preserving order."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_values or []:
+        for part in str(item).split(","):
+            gid = part.strip()
+            if gid and gid not in seen:
+                seen.add(gid)
+                out.append(gid)
+    return out
+
+
+def filter_gates_by_selection(
+    manifest_gates: list[dict[str, Any]],
+    selected: list[dict[str, Any]],
+    *,
+    only_ids: list[str] | None = None,
+    static_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Apply --only and/or --static-only filters; raise ValueError on unknown IDs."""
+    result = list(selected)
+    if only_ids:
+        by_id = {str(g["id"]): g for g in manifest_gates}
+        unknown = [gid for gid in only_ids if gid not in by_id]
+        if unknown:
+            avail = ", ".join(sorted(by_id))
+            raise ValueError(f"Unknown gate id(s): {', '.join(unknown)}. Available: {avail}")
+        result = [by_id[gid] for gid in only_ids]
+    if static_only:
+        result = [g for g in result if str(g.get("tier", "heavy")) == "static"]
+        if only_ids and not result:
+            raise ValueError("No static-tier gates matched the --only selection.")
+    return result

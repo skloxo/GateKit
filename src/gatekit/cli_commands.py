@@ -19,7 +19,12 @@ from .telemetry_digest import (
     record_advise_signals,
     record_failure_event,
 )
-from .diff_classifier import classify_repo, select_gates_for_classification
+from .diff_classifier import (
+    classify_repo,
+    filter_gates_by_selection,
+    parse_only_gate_ids,
+    select_gates_for_classification,
+)
 from .doctor import run_doctor
 from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
 from .manifest import ManifestError, load_manifest, read_local_version
@@ -78,33 +83,38 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     proj = manifest["project"]
     docs_domain = manifest["release"].get("docs_only_deploy_allowlist_domain", "docs_only")
 
-    classification_dict: dict[str, Any] | None = None
-    if args.full or args.strict:
-        mode = "full"
-        domains = sorted(manifest["domains"].keys()) or ["full"]
-        reason = "forced_strict" if args.strict else "forced_full"
-    elif args.docs_only:
-        mode = docs_domain
-        domains = [docs_domain]
-        reason = "forced_docs_only"
-    else:
-        cls = classify_repo(
-            repo,
-            manifest,
-            base_ref=args.base_ref,
-            strict_release=bool(args.strict),
-        )
-        mode = cls.mode
-        domains = cls.domains
-        reason = cls.reason
-        classification_dict = cls.to_dict()
+    only_ids = parse_only_gate_ids(getattr(args, "only", None))
+    static_only = bool(getattr(args, "static_only", False))
+    is_filtered = bool(only_ids or static_only)
 
-    selected = select_gates_for_classification(
-        manifest["gates"],
-        mode=mode,
-        domains=domains,
-        include_optional=bool(args.include_optional),
-    )
+    classification_dict: dict[str, Any] | None = None
+    if only_ids and not (args.full or args.strict or args.docs_only):
+        mode, domains, reason = "only", ["only"], f"filtered_only:{','.join(only_ids)}"
+        selected = []
+    else:
+        if args.full or args.strict:
+            mode = "full"
+            domains = sorted(manifest["domains"].keys()) or ["full"]
+            reason = "forced_strict" if args.strict else "forced_full"
+        elif args.docs_only:
+            mode, domains, reason = docs_domain, [docs_domain], "forced_docs_only"
+        else:
+            cls = classify_repo(repo, manifest, base_ref=args.base_ref, strict_release=bool(args.strict))
+            mode, domains, reason, classification_dict = cls.mode, cls.domains, cls.reason, cls.to_dict()
+        selected = select_gates_for_classification(
+            manifest["gates"], mode=mode, domains=domains, include_optional=bool(args.include_optional)
+        )
+
+    try:
+        selected = filter_gates_by_selection(
+            manifest["gates"], selected, only_ids=only_ids, static_only=static_only
+        )
+    except ValueError as exc:
+        print(f"[FAIL] {exc}", file=sys.stderr)
+        return 1
+    if static_only:
+        mode = "static_only" if not only_ids else f"{mode}:static_only"
+        reason = f"{reason}:static_only"
 
     sched = run_gates_parallel(
         selected,
@@ -123,22 +133,23 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     summary_path = proj.get("summary_path", DEFAULT_SUMMARY_PATH)
 
     stamp_dict: dict[str, Any] | None = None
-    try:
-        stamp_dict = write_qa_stamp(
-            repo,
-            mode=mode,
-            domains=domains,
-            all_passed=sched.all_passed,
-            version=local_ver,
-            summary_path=summary_path,
-            extra={
-                "project": proj["name"],
-                "gatekit_version": get_version_info(),
-                "gatekit_run": sched.to_dict(),
-            },
-        )
-    except Exception as exc:
-        print(f"[WARN] Could not write QA stamp: {exc}", file=sys.stderr)
+    if not is_filtered:
+        try:
+            stamp_dict = write_qa_stamp(
+                repo,
+                mode=mode,
+                domains=domains,
+                all_passed=sched.all_passed,
+                version=local_ver,
+                summary_path=summary_path,
+                extra={
+                    "project": proj["name"],
+                    "gatekit_version": get_version_info(),
+                    "gatekit_run": sched.to_dict(),
+                },
+            )
+        except Exception as exc:
+            print(f"[WARN] Could not write QA stamp: {exc}", file=sys.stderr)
 
     static_dur = max((r.duration_s for r in sched.results if r.tier == "static" and not r.skipped), default=0.0)
     heavy_dur = max((r.duration_s for r in sched.results if r.tier == "heavy" and not r.skipped), default=0.0)

@@ -64,6 +64,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--base-ref", default=None, help="Explicit git base ref for --auto diff")
     p_ver.add_argument("--max-workers", type=int, default=None, help="Max concurrent workers")
     p_ver.add_argument("--include-optional", action="store_true", help="Include optional e2e/perf gates")
+    p_ver.add_argument("--static-only", action="store_true", help="Run only static-tier gates (no QA stamp written)")
+    p_ver.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        help="Run only specific gate ID(s), comma-separated or repeatable (no QA stamp written)",
+    )
     p_ver.add_argument("-v", "--verbose", action="store_true", help="Print full stdout/stderr for failed gates")
     p_ver.add_argument("--json", action="store_true", help="Emit JSON output")
     p_ver.set_defaults(func=_cmd_verify)
