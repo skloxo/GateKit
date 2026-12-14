@@ -172,6 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Legacy alias for --smoothness (1=worst..5=best; prefer --smoothness)",
     )
     p_fb.add_argument("--note", default="", help="Optional short feedback note")
+    p_fb.add_argument("--escaped", default="", help="Optional escaped defect category/gate missed by GateKit")
     p_fb.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
     p_fb.add_argument("--json", action="store_true", help="Emit JSON output")
     p_fb.set_defaults(func=_cmd_feedback)

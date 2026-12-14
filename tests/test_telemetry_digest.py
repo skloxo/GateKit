@@ -181,3 +181,15 @@ def test_digest_gate_durations_yield_and_zombie_gate(tmp_path: Path, monkeypatch
     text = format_digest_text(digest)
     assert "Slowest Gates (P50):" in text
     assert "proj_z:pytest=75.0s(catches=1/10)" in text
+
+
+def test_digest_surfaces_escaped_defect_alert(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    record_feedback(project="proj_e", recall=3, fp=0, smoothness=5, escaped="tsc", note="missed type error", metrics_path=mpath)
+
+    digest = compute_digest(load_metrics(mpath))
+    esc = [a for a in digest["for_gatekit"] if a["type"] == "escaped_defect"]
+    assert len(esc) == 1
+    assert esc[0]["target"] == "proj_e"
+    assert esc[0]["categories"] == ["tsc"]

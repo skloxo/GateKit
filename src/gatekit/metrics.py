@@ -237,6 +237,7 @@ def record_feedback(
     fp: int,
     smoothness: int | None = None,
     friction: int | None = None,
+    escaped: str = "",
     note: str = "",
     metrics_path: str | Path | None = None,
 ) -> Path | None:
@@ -263,6 +264,8 @@ def record_feedback(
         "friction": int(score),
         "note": note.strip()[:240],
     }
+    if escaped and escaped.strip():
+        entry["escaped"] = escaped.strip()[:80]
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with _locked_append_handle(target) as fh:
@@ -329,6 +332,23 @@ def _percentile(values: list[float], pct: float) -> float:
     return round(ordered[idx], 3)
 
 
+def _compute_rework_turns(run_rows: list[dict[str, Any]]) -> float | None:
+    """Average consecutive FAIL runs before a PASS recovery (per-project time-ordered)."""
+    by_proj: dict[str, list[dict[str, Any]]] = {}
+    for r in run_rows:
+        by_proj.setdefault(str(r.get("project") or "unknown"), []).append(r)
+    loops: list[int] = []
+    for rows in by_proj.values():
+        streak = 0
+        for r in sorted(rows, key=lambda x: str(x.get("ts") or "")):
+            if r.get("passed") is False:
+                streak += 1
+            elif r.get("passed") is True and streak > 0:
+                loops.append(streak)
+                streak = 0
+    return round(sum(loops) / len(loops), 2) if loops else None
+
+
 def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
     run_rows = [r for r in rows if r.get("command") not in {"feedback", "hook"}]
     hook_rows = [r for r in rows if r.get("command") == "hook"]
@@ -336,6 +356,8 @@ def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     total = len(run_rows)
     passed_n = sum(1 for r in run_rows if r.get("passed") is True)
+    failed_runs = sum(1 for r in run_rows if r.get("passed") is False)
+    hook_blocked = sum(1 for r in hook_rows if r.get("passed") is False)
     durations = [float(r.get("duration_s", 0.0)) for r in run_rows]
     statics = [float(r["static_duration_s"]) for r in run_rows if r.get("static_duration_s") is not None]
     heavies = [float(r["heavy_duration_s"]) for r in run_rows if r.get("heavy_duration_s") is not None]
@@ -344,7 +366,9 @@ def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
     fps = [int(r["fp"]) for r in fb_rows if r.get("fp") is not None]
     smoothness_scores = [s for r in fb_rows if (s := extract_feedback_smoothness(r)) is not None]
     avg_smooth = round(sum(smoothness_scores) / len(smoothness_scores), 2) if smoothness_scores else None
+    escaped_count = sum(1 for r in fb_rows if str(r.get("escaped") or "").strip())
     notes = [str(r["note"]).strip() for r in fb_rows if str(r.get("note") or "").strip()]
+    total_intercepts = hook_blocked + failed_runs
 
     return {
         "runs": total,
@@ -355,12 +379,15 @@ def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "p50_static_s": _percentile(statics, 50) if statics else None,
         "p50_heavy_s": _percentile(heavies, 50) if heavies else None,
         "hook_events": len(hook_rows),
-        "hook_blocked": sum(1 for r in hook_rows if r.get("passed") is False),
+        "hook_blocked": hook_blocked,
+        "hook_intercept_ratio": round(hook_blocked / total_intercepts, 4) if total_intercepts else None,
+        "avg_rework_turns": _compute_rework_turns(run_rows),
         "feedback_count": len(fb_rows),
         "avg_recall": round(sum(recalls) / len(recalls), 2) if recalls else None,
         "total_fp": sum(fps) if fps else 0,
         "avg_smoothness": avg_smooth,
         "avg_friction": avg_smooth,
+        "escaped_count": escaped_count,
         "latest_note": notes[-1] if notes else "",
     }
 
@@ -418,11 +445,15 @@ def format_stats_text(stats: dict[str, Any]) -> str:
         f"P50={ov['p50_duration_s']:.2f}s P95={ov['p95_duration_s']:.2f}s"
     )
     if ov["hook_events"]:
-        lines.append(f"  Hook: events={ov['hook_events']} blocked={ov['hook_blocked']}")
+        ratio_s = f" intercept_ratio={ov['hook_intercept_ratio'] * 100:.1f}%" if ov.get("hook_intercept_ratio") is not None else ""
+        lines.append(f"  Hook: events={ov['hook_events']} blocked={ov['hook_blocked']}{ratio_s}")
+    if ov.get("avg_rework_turns") is not None:
+        lines.append(f"  Rework: avg_fail_to_pass_turns={ov['avg_rework_turns']}")
     if ov["feedback_count"]:
+        esc_s = f" escaped={ov['escaped_count']}" if ov.get("escaped_count") else ""
         lines.append(
             f"  Feedback: count={ov['feedback_count']} avg_recall={ov['avg_recall']} "
-            f"total_fp={ov['total_fp']} avg_smoothness={ov['avg_smoothness']}"
+            f"total_fp={ov['total_fp']} avg_smoothness={ov['avg_smoothness']}{esc_s}"
         )
     if stats["by_command"]:
         cmd_str = ", ".join(f"{k}={v}" for k, v in sorted(stats["by_command"].items()))

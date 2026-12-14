@@ -431,12 +431,14 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
 def _cmd_feedback(args: argparse.Namespace) -> int:
     smoothness = args.smoothness if args.smoothness is not None else args.friction
+    escaped = (getattr(args, "escaped", "") or "").strip()
     try:
         written = record_feedback(
             project=args.project,
             recall=args.recall,
             fp=args.fp,
             smoothness=smoothness,
+            escaped=escaped,
             note=args.note or "",
             metrics_path=args.metrics_path,
         )
@@ -451,14 +453,16 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
         "fp": args.fp,
         "smoothness": smoothness,
         "friction": smoothness,
+        "escaped": escaped,
         "note": (args.note or "").strip(),
     }
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
+        esc_str = f" escaped={escaped}" if escaped else ""
         print(
             f">>> GateKit Feedback [{args.project}] "
-            f"recall={args.recall}/5 fp={args.fp} smoothness={smoothness}/5"
+            f"recall={args.recall}/5 fp={args.fp} smoothness={smoothness}/5{esc_str}"
         )
     return 0
 

@@ -207,6 +207,45 @@ def test_feedback_smoothness_flag_and_legacy_jsonl_compat(tmp_path: Path, capsys
     assert ov["avg_friction"] == 4.0
 
 
+def test_escaped_feedback_rework_turns_and_hook_intercept_ratio(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    monkeypatch.setenv("GATEKIT_METRICS_PATH", str(mpath))
+
+    # Loop 1: 2 fails -> 1 pass (rework=2); Loop 2: 1 fail -> 1 pass (rework=1) -> avg=1.5
+    rows = [
+        {"ts": "2026-12-14T01:00:00+00:00", "command": "verify", "project": "p1", "passed": False, "duration_s": 1.0},
+        {"ts": "2026-12-14T01:01:00+00:00", "command": "verify", "project": "p1", "passed": False, "duration_s": 1.0},
+        {"ts": "2026-12-14T01:02:00+00:00", "command": "verify", "project": "p1", "passed": True, "duration_s": 1.0},
+        {"ts": "2026-12-14T02:00:00+00:00", "command": "verify", "project": "p1", "passed": False, "duration_s": 1.0},
+        {"ts": "2026-12-14T02:01:00+00:00", "command": "verify", "project": "p1", "passed": True, "duration_s": 1.0},
+        {"ts": "2026-12-14T02:02:00+00:00", "command": "hook", "project": "p1", "passed": False, "duration_s": 0.05},
+    ]
+    mpath.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+    rc_fb = cli_main([
+        "feedback",
+        "--project", "p1",
+        "--recall", "3",
+        "--fp", "0",
+        "--smoothness", "5",
+        "--escaped", "api_contract",
+        "--note", "missed dead endpoint",
+        "--json",
+    ])
+    assert rc_fb == 0
+    fb_out = json.loads(capsys.readouterr().out)
+    assert fb_out["escaped"] == "api_contract"
+
+    rc_st = cli_main(["stats", "--project", "p1", "--json"])
+    assert rc_st == 0
+    ov = json.loads(capsys.readouterr().out)["overall"]
+    assert ov["escaped_count"] == 1
+    assert ov["avg_rework_turns"] == 1.5
+    # 1 hook block / (1 hook block + 3 failed runs) = 0.25
+    assert ov["hook_intercept_ratio"] == 0.25
+
+
 def test_gk_proof_receipt_and_hook_banner(tmp_path: Path, capsys):
     from gatekit.hooks import ast_guard_hook
 
