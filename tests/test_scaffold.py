@@ -98,3 +98,33 @@ def test_scaffold_knip_ignores_public_assets(tmp_path: Path):
     scaffold_project(tmp_path)
     knip_cfg = json.loads((tmp_path / "knip.json").read_text(encoding="utf-8"))
     assert "public/**" in knip_cfg["ignore"]
+
+
+def test_stack_override_pure_python_skips_tsx_and_knip(tmp_path: Path):
+    (tmp_path / "package.json").write_text(
+        '{"name":"plugin-py","version":"1.0.0","exports":{".":"./plugin.json"}}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "core").mkdir()
+    (tmp_path / "core" / "__init__.py").write_text("", encoding="utf-8")
+
+    res = scaffold_project(tmp_path, stack="pure_python")
+    assert res.detected.stack == "pure_python"
+    assert res.detected.has_node_ts is False
+    assert "scripts/ast_rules/no-pdb-breakpoint.yml" in res.created
+    assert not any("tsx" in p or "knip.json" in p for p in res.created)
+
+    manifest = load_manifest(tmp_path)
+    assert "frontend" not in manifest["domains"]
+    assert all(g["id"] != "knip" for g in manifest["gates"])
+
+
+def test_metadata_only_package_json_not_misdetected_as_node(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "pyplug"\nversion = "0.2.0"\n', encoding="utf-8")
+    (tmp_path / "package.json").write_text('{"name":"pyplug","version":"0.2.0"}\n', encoding="utf-8")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+
+    det = detect_project_stack(tmp_path)
+    assert det.stack == "pure_python"
+    assert det.has_node_ts is False

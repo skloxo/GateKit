@@ -65,6 +65,16 @@ def _dir_has_suffix(directory: Path, suffixes: tuple[str, ...], max_scan: int = 
     return False
 
 
+def _package_json_is_code_project(pkg_path: Path) -> bool:
+    try:
+        data = json.loads(pkg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return True
+    if not isinstance(data, dict):
+        return False
+    return bool(data.get("dependencies") or data.get("devDependencies") or data.get("scripts"))
+
+
 def detect_project_stack(
     repo_root: str | Path,
     *,
@@ -82,8 +92,13 @@ def detect_project_stack(
     has_python = has_backend_sub or any(
         (root / f).is_file() for f in ("pyproject.toml", "requirements.txt", "setup.py")
     )
-    has_node_ts = has_frontend_sub or any(
-        (root / f).is_file() for f in ("package.json", "tsconfig.json", "vite.config.ts", "vite.config.js")
+    has_node_markers = any(
+        (root / f).is_file() for f in ("tsconfig.json", "vite.config.ts", "vite.config.js")
+    )
+    has_root_pkg = (root / "package.json").is_file()
+    has_root_ts_src = (root / "src").is_dir() and _dir_has_suffix(root / "src", (".ts", ".tsx", ".js", ".jsx"))
+    has_node_ts = has_frontend_sub or has_node_markers or has_root_ts_src or (
+        has_root_pkg and _package_json_is_code_project(root / "package.json")
     )
     has_go = (root / "go.mod").is_file()
 
@@ -91,6 +106,14 @@ def detect_project_stack(
         if stack_override not in SUPPORTED_STACKS:
             raise ValueError(f"Unsupported stack: {stack_override!r}")
         stack = stack_override
+        if stack == "pure_python":
+            has_python, has_node_ts, has_go = True, False, False
+        elif stack == "node_ts_vite":
+            has_python, has_node_ts, has_go = False, True, False
+        elif stack == "go_docker":
+            has_python, has_node_ts, has_go = False, False, True
+        elif stack == "fullstack_python_vite":
+            has_python, has_node_ts = True, True
     elif has_python and has_node_ts:
         stack = "fullstack_python_vite"
     elif has_python:
