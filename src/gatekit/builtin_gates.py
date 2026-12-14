@@ -364,6 +364,21 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "schemathesis":
+        from .schemathesis_gate import run_schemathesis_gate
+
+        return lambda ctx: run_schemathesis_gate(
+            ctx.repo_root,
+            schema=str(cfg["schema"]),
+            app=cfg.get("app"),
+            checks=str(cfg.get("checks", "all")),
+            max_examples=int(cfg.get("max_examples", 20)),
+            base_url=cfg.get("base_url"),
+            cwd=str(cfg.get("cwd", ".")),
+            strict=strict,
+            timeout_s=float(cfg.get("timeout_s", 120.0)),
+        )
+
     if builtin == "tbls":
         from .tbls_gate import run_tbls_gate
 

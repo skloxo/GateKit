@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gatekit"
-version = "0.2.25"
+version = "0.2.26"
 description = "Cross-project smart quality gate, anti-hand-roll AST guard, SHACL data audit, and release guard engine."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 audit = ["vulture>=2.11", "ruff>=0.8", "deptry>=0.20"]
+fuzz = ["schemathesis>=3.36"]
 
 [project.urls]
 Homepage = "https://github.com/skloxo/GateKit"

@@ -331,6 +331,22 @@ def run_doctor(
             detail="not installed (deptry gate will SKIP unless --strict)",
         ))
 
+    # 8e. schemathesis (optional OpenAPI fuzzing gate)
+    s_bin = find_tool_binary("schemathesis", "schemathesis", "SCHEMATHESIS_BIN")
+    if s_bin:
+        checks.append(DoctorCheck(
+            name="schemathesis",
+            status="ok",
+            detail=_probe_version([str(s_bin), "--version"]),
+            path=str(s_bin),
+        ))
+    else:
+        checks.append(DoctorCheck(
+            name="schemathesis",
+            status="warn",
+            detail="not installed (schemathesis gate will SKIP unless --strict)",
+        ))
+
     # 9. Antigravity hook
     hook_file = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME / "hooks.json"
     if hook_file.is_file():
