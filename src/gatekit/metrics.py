@@ -9,7 +9,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 try:
     import fcntl
@@ -55,6 +55,67 @@ def _locked_append_handle(target: Path) -> Iterator[Any]:
                     msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
                 except OSError:
                     pass
+
+
+_WSL_SYSTEM_USERS = frozenset({"Public", "Default", "Default User", "All Users"})
+
+
+def _is_wsl() -> bool:
+    if os.environ.get("WSL_DISTRO_NAME") or os.environ.get("WSL_INTEROP"):
+        return True
+    try:
+        return "microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+    except OSError:
+        return False
+
+
+def discover_extra_metrics_paths(*, wsl_users_root: Path | None = None) -> list[Path]:
+    """Discover sibling host metrics.jsonl files (e.g. Windows user homes from WSL2)."""
+    root = wsl_users_root if wsl_users_root is not None else (Path("/mnt/c/Users") if _is_wsl() else None)
+    if root is None or not root.is_dir():
+        return []
+    found: list[Path] = []
+    try:
+        children = sorted(root.iterdir())
+    except OSError:
+        return []
+    for child in children:
+        if child.name in _WSL_SYSTEM_USERS or not child.is_dir():
+            continue
+        candidate = child / ".gemini" / "gatekit" / "metrics.jsonl"
+        try:
+            if candidate.is_file():
+                found.append(candidate)
+        except OSError:
+            continue
+    return found
+
+
+def resolve_all_metrics_paths(
+    metrics_path: str | Path | None = None,
+    *,
+    extra_metrics_paths: Iterable[str | Path] | None = None,
+    auto_discover: bool = True,
+    wsl_users_root: Path | None = None,
+) -> list[Path]:
+    """Resolve primary + explicit extra + auto-discovered metrics paths (deduplicated)."""
+    candidates: list[Path] = [resolve_metrics_path(metrics_path)]
+    if extra_metrics_paths:
+        candidates.extend(Path(p).expanduser() for p in extra_metrics_paths if str(p).strip())
+    if metrics_path is None:
+        raw_env = os.environ.get("GATEKIT_EXTRA_METRICS_PATHS", "").strip()
+        if raw_env:
+            candidates.extend(Path(p.strip()).expanduser() for p in raw_env.split(os.pathsep) if p.strip())
+        if auto_discover and not os.environ.get("GATEKIT_METRICS_PATH", "").strip():
+            candidates.extend(discover_extra_metrics_paths(wsl_users_root=wsl_users_root))
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for p in candidates:
+        key = str(p.resolve()) if p.exists() else str(p)
+        if key not in seen:
+            seen.add(key)
+            unique.append(p)
+    return unique
 
 
 def resolve_metrics_path(metrics_path: str | Path | None = None) -> Path:
@@ -165,30 +226,37 @@ def load_metrics(
     *,
     project: str | None = None,
     days: int | None = None,
+    extra_metrics_paths: Iterable[str | Path] | None = None,
+    auto_discover: bool = True,
 ) -> list[dict[str, Any]]:
-    """Load and optionally filter telemetry records from JSONL."""
-    target = resolve_metrics_path(metrics_path)
-    if not target.is_file():
-        return []
+    """Load and optionally filter telemetry records from one or more JSONL files."""
+    targets = resolve_all_metrics_paths(
+        metrics_path,
+        extra_metrics_paths=extra_metrics_paths,
+        auto_discover=auto_discover,
+    )
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)) if days and days > 0 else None
     records: list[dict[str, Any]] = []
-    for line in target.read_text(encoding="utf-8", errors="replace").splitlines():
-        raw = line.strip()
-        if not raw:
+    for target in targets:
+        if not target.is_file():
             continue
-        try:
-            item = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(item, dict):
-            continue
-        if project and item.get("project") != project:
-            continue
-        if cutoff is not None:
-            ts = _parse_ts(str(item.get("ts", "")))
-            if ts is None or ts < cutoff:
+        for line in target.read_text(encoding="utf-8", errors="replace").splitlines():
+            raw = line.strip()
+            if not raw:
                 continue
-        records.append(item)
+            try:
+                item = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            if project and item.get("project") != project:
+                continue
+            if cutoff is not None:
+                ts = _parse_ts(str(item.get("ts", "")))
+                if ts is None or ts < cutoff:
+                    continue
+            records.append(item)
     return records
 
 
@@ -238,6 +306,8 @@ def compute_stats(
     records: list[dict[str, Any]],
     *,
     metrics_path: str | Path | None = None,
+    extra_metrics_paths: Iterable[str | Path] | None = None,
+    auto_discover: bool = True,
 ) -> dict[str, Any]:
     """Aggregate overall and per-project P50/P95 latency and pass rate."""
     by_proj_rows: dict[str, list[dict[str, Any]]] = {}
@@ -248,13 +318,19 @@ def compute_stats(
         by_proj_rows.setdefault(proj, []).append(row)
         by_cmd[cmd] = by_cmd.get(cmd, 0) + 1
 
+    paths = resolve_all_metrics_paths(
+        metrics_path,
+        extra_metrics_paths=extra_metrics_paths,
+        auto_discover=auto_discover,
+    )
     overall = _summarize_group(records)
     by_project = [
         {"project": proj, **_summarize_group(rows)}
         for proj, rows in sorted(by_proj_rows.items())
     ]
     return {
-        "metrics_path": str(resolve_metrics_path(metrics_path)),
+        "metrics_path": str(paths[0]),
+        "metrics_paths": [str(p) for p in paths],
         "overall": overall,
         "by_command": by_cmd,
         "by_project": by_project,
@@ -264,7 +340,12 @@ def compute_stats(
 def format_stats_text(stats: dict[str, Any]) -> str:
     """Format aggregated GateKit telemetry stats for terminal output."""
     ov = stats["overall"]
-    lines = [f"=== GateKit Stats ({stats['metrics_path']}) ==="]
+    sources = stats.get("metrics_paths") or [stats["metrics_path"]]
+    if len(sources) == 1:
+        lines = [f"=== GateKit Stats ({sources[0]}) ==="]
+    else:
+        lines = [f"=== GateKit Stats ({len(sources)} sources) ==="]
+        lines.append("  Sources: " + ", ".join(sources))
     if ov["runs"] == 0 and ov["hook_events"] == 0 and ov["feedback_count"] == 0:
         lines.append("  No telemetry records found yet.")
         return "\n".join(lines)

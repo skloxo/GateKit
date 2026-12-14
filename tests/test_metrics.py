@@ -195,3 +195,44 @@ def test_gk_proof_receipt_and_hook_banner(tmp_path: Path, capsys):
     res = ast_guard_hook.handle_pre_invocation(payload)
     msg = res["injectSteps"][0]["ephemeralMessage"]
     assert "[GK-HOOK] GateKit ast-grep 拦截到 1 处违规" in msg
+
+
+def test_stats_merges_extra_metrics_and_deduplicates(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    m1 = tmp_path / "wsl_metrics.jsonl"
+    m2 = tmp_path / "win_metrics.jsonl"
+    record_metric(command="verify", project="alpha", mode="full", passed=True, duration_s=2.0, metrics_path=m1)
+    record_metric(command="verify", project="beta", mode="auto", passed=True, duration_s=5.0, metrics_path=m2)
+
+    rc = cli_main([
+        "stats",
+        "--metrics-path", str(m1),
+        "--extra-metrics", str(m2),
+        "--extra-metrics", str(m1),
+        "--json",
+    ])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert len(payload["metrics_paths"]) == 2
+    assert payload["overall"]["runs"] == 2
+    projs = {p["project"] for p in payload["by_project"]}
+    assert projs == {"alpha", "beta"}
+
+    rc_txt = cli_main(["stats", "--metrics-path", str(m1), "--extra-metrics", str(m2)])
+    assert rc_txt == 0
+    out = capsys.readouterr().out
+    assert "(2 sources)" in out
+    assert "Sources:" in out
+
+
+def test_discover_extra_metrics_paths_skips_system_users(tmp_path: Path):
+    from gatekit.metrics import discover_extra_metrics_paths
+
+    for uname in ("Public", "Default", "Alice"):
+        p = tmp_path / uname / ".gemini" / "gatekit" / "metrics.jsonl"
+        p.parent.mkdir(parents=True)
+        p.write_text('{"command":"verify","project":"p","passed":true,"duration_s":1.0}\n', encoding="utf-8")
+
+    found = discover_extra_metrics_paths(wsl_users_root=tmp_path)
+    assert len(found) == 1
+    assert found[0].parts[-4] == "Alice"

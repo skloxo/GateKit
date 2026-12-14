@@ -355,8 +355,21 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def _cmd_stats(args: argparse.Namespace) -> int:
-    records = load_metrics(args.metrics_path, project=args.project, days=args.days)
-    stats = compute_stats(records, metrics_path=args.metrics_path)
+    extra = list(getattr(args, "extra_metrics", None) or [])
+    auto_disc = not bool(getattr(args, "no_auto_discover", False))
+    records = load_metrics(
+        args.metrics_path,
+        project=args.project,
+        days=args.days,
+        extra_metrics_paths=extra,
+        auto_discover=auto_disc,
+    )
+    stats = compute_stats(
+        records,
+        metrics_path=args.metrics_path,
+        extra_metrics_paths=extra,
+        auto_discover=auto_disc,
+    )
     if args.json:
         print(json.dumps(stats, ensure_ascii=False, indent=2))
     else:

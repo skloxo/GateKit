@@ -124,7 +124,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_st = sub.add_parser("stats", help="Summarize local GateKit telemetry (P50/P95 latency & pass rate)")
     p_st.add_argument("--project", default=None, help="Filter by project name")
     p_st.add_argument("--days", type=int, default=None, help="Filter to last N days")
-    p_st.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
+    p_st.add_argument("--metrics-path", default=None, help="Override primary metrics.jsonl path")
+    p_st.add_argument(
+        "--extra-metrics",
+        action="append",
+        default=[],
+        help="Additional metrics.jsonl path(s) to merge (repeatable)",
+    )
+    p_st.add_argument(
+        "--no-auto-discover",
+        action="store_true",
+        help="Disable automatic cross-environment (e.g. WSL2->Windows) metrics discovery",
+    )
     p_st.add_argument("--json", action="store_true", help="Emit JSON output")
     p_st.set_defaults(func=_cmd_stats)
 
