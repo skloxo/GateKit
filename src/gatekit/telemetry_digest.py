@@ -95,12 +95,19 @@ def record_schedule_metric(
     )
     if record_failures:
         for fr in failed_list:
+            snippet = fr.stderr or fr.stdout or ""
+            if not snippet.strip() and isinstance(getattr(fr, "details", None), dict):
+                raw_items = fr.details.get("details") or fr.details.get("violations")
+                if isinstance(raw_items, list):
+                    snippet = "\n".join(str(item) for item in raw_items)
+                elif isinstance(raw_items, str):
+                    snippet = raw_items
             record_failure_event(
                 project=project,
                 command=command,
                 gate_id=fr.id,
                 message=fr.message,
-                snippet=(fr.stderr or fr.stdout or ""),
+                snippet=snippet,
                 metrics_path=metrics_path,
             )
     return rec

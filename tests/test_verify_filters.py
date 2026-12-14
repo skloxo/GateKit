@@ -93,3 +93,45 @@ def test_verify_only_unknown_id_fails_fast(tmp_path: Path, capsys):
     assert rc == 1
     err = capsys.readouterr().err
     assert "Unknown gate id(s): nope" in err
+
+
+def test_format_failure_log_renders_builtin_details_when_stdio_empty():
+    from gatekit.cli import _format_failure_log
+    from gatekit.gate_runner import GateResult
+
+    res = GateResult(
+        id="ruff",
+        name="Ruff",
+        tier="static",
+        passed=False,
+        details={"details": ["[F821] app.py:12:5 -> Undefined name `Tuple`"]},
+    )
+    lines = _format_failure_log(res)
+    assert lines == ["    | [F821] app.py:12:5 -> Undefined name `Tuple`"]
+
+
+def test_record_schedule_metric_falls_back_to_builtin_details_for_failure_log(tmp_path: Path, monkeypatch):
+    from gatekit.gate_runner import GateResult
+    from gatekit.scheduler import ScheduleResult
+    from gatekit.telemetry_digest import record_schedule_metric, resolve_failures_path
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    sched = ScheduleResult(
+        all_passed=False,
+        results=[
+            GateResult(
+                id="ruff",
+                name="Ruff",
+                tier="static",
+                passed=False,
+                message="issues=1",
+                details={"details": ["[F821] mod.py:9:1 -> Undefined name `Foo`"]},
+            )
+        ],
+        total_duration_s=0.05,
+    )
+    record_schedule_metric(sched, project="demo", mode="full", metrics_path=mpath)
+    fail_rows = [json.loads(l) for l in resolve_failures_path(mpath).read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(fail_rows) == 1
+    assert "Undefined name `Foo`" in fail_rows[0]["snippet"]

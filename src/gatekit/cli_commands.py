@@ -51,6 +51,14 @@ def _format_failure_log(
         chunks.append(out)
     if err:
         chunks.append(err)
+    if not chunks:
+        det = getattr(r, "details", None)
+        if isinstance(det, dict):
+            raw_items = det.get("details") or det.get("violations")
+            if isinstance(raw_items, list) and raw_items:
+                chunks.append("\n".join(str(item) for item in raw_items))
+            elif isinstance(raw_items, str) and raw_items.strip():
+                chunks.append(raw_items.strip())
     combined = "\n".join(chunks).strip()
     if not combined:
         return []
