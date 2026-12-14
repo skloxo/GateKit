@@ -22,6 +22,16 @@ from .metrics import (
 _RULE_TAG_RE = re.compile(r"^\[([A-Za-z0-9_.:-]+)\]")
 _MAX_SNIPPET_CHARS = 500
 _DEFAULT_RING_LIMIT = 200
+_CASCADING_SKIP_REASONS = frozenset({"fail_fast_static_failed", "unsatisfied_dependencies"})
+
+
+def _is_cascading_skip(row: dict[str, Any], gate_id: str) -> bool:
+    """Return True if a skipped gate was short-circuited by fail-fast/dependency failure rather than missing binary."""
+    reasons = row.get("skip_reasons")
+    if isinstance(reasons, dict) and gate_id in reasons:
+        reason = str(reasons.get(gate_id) or "").strip()
+        return reason in _CASCADING_SKIP_REASONS or reason.startswith("dependency_failed:")
+    return row.get("passed") is False and bool(row.get("failed_gates"))
 
 
 def redact_snippet(text: str, *, max_chars: int = _MAX_SNIPPET_CHARS) -> str:
@@ -76,6 +86,7 @@ def record_schedule_metric(
     skipped_list = list(sched.skipped_gates())
     failed_n, skipped_n = len(failed_list), len(skipped_list)
     gate_durs = {r.id: r.duration_s for r in results if not r.skipped}
+    skip_reasons = {r.id: r.skip_reason for r in skipped_list if getattr(r, "skip_reason", "")}
     rec = record_metric(
         command=command,
         project=project,
@@ -90,6 +101,7 @@ def record_schedule_metric(
         gates_skipped=skipped_n,
         failed_gates=[r.id for r in failed_list],
         skipped_gates=[r.id for r in skipped_list],
+        skip_reasons=skip_reasons or None,
         gate_durations=gate_durs or None,
         metrics_path=metrics_path,
     )
@@ -256,7 +268,9 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
         proj = str(r.get("project") or "unknown")
         cmd = str(r.get("command") or "")
         for g in r.get("skipped_gates") or []:
-            skip_counts[str(g)] += 1
+            gid = str(g)
+            if not _is_cascading_skip(r, gid):
+                skip_counts[gid] += 1
         for g in r.get("failed_gates") or []:
             fail_counts[str(g)] += 1
         for rk, rv in (r.get("rule_hits") or {}).items():

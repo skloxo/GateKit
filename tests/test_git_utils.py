@@ -39,8 +39,18 @@ def test_build_git_cmd_respects_explicit_git_bin_override(monkeypatch):
 
 
 def test_is_wsl_drvfs_path_matches_only_mnt_drive(monkeypatch):
+    class _FakePosixPath:
+        def __init__(self, raw: str):
+            self._raw = raw
+
+        def resolve(self) -> "_FakePosixPath":
+            return self
+
+        def __str__(self) -> str:
+            return self._raw
+
     monkeypatch.setattr(git_utils.os, "name", "posix")
     monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu-24.04")
-    assert git_utils._is_wsl_drvfs_path(Path("/mnt/c/repo")) is True
-    assert git_utils._is_wsl_drvfs_path(Path("/mnt/d/work")) is True
-    assert git_utils._is_wsl_drvfs_path(Path("/tmp/native_repo")) is False
+    assert git_utils._is_wsl_drvfs_path(_FakePosixPath("/mnt/c/repo")) is True  # type: ignore[arg-type]
+    assert git_utils._is_wsl_drvfs_path(_FakePosixPath("/mnt/d/work")) is True  # type: ignore[arg-type]
+    assert git_utils._is_wsl_drvfs_path(_FakePosixPath("/tmp/native_repo")) is False  # type: ignore[arg-type]

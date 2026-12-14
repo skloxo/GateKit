@@ -326,6 +326,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         gates_skipped=au_skipped,
         failed_gates=[r.gate for r in results if not r.passed and not r.skipped],
         skipped_gates=[r.gate for r in results if r.skipped],
+        skip_reasons={r.gate: r.skip_reason for r in results if r.skipped and r.skip_reason} or None,
         gate_durations={r.gate: r.duration_s for r in results if not r.skipped} or None,
         rule_hits=au_rule_hits or None,
     )

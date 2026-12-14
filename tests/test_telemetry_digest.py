@@ -234,6 +234,7 @@ def test_record_schedule_metric_emits_gate_durations_and_failures(tmp_path, monk
     assert rec["gate_durations"] == {"ruff": 0.42, "pytest": 12.5}
     assert rec["failed_gates"] == ["pytest"]
     assert rec["skipped_gates"] == ["e2e"]
+    assert rec["skip_reasons"] == {"e2e": "optional"}
     assert rec["static_duration_s"] == 0.42
     assert rec["heavy_duration_s"] == 12.5
 
@@ -258,3 +259,50 @@ def test_digest_filtered_runs_do_not_auto_clear_low_pass_rate():
     rows.append({"ts": "2026-12-14T08:05:00+00:00", "command": "verify", "project": "p1", "mode": "full", "passed": True})
     d2 = compute_digest(rows)
     assert not any(a["project"] == "p1" and a["type"] == "low_pass_rate" for a in d2["for_projects"])
+
+
+def test_digest_excludes_cascading_fail_fast_skips_from_frequent_skip():
+    rows = []
+    # 4 runs with explicit cascading skip_reasons + 1 genuine missing-binary skip in the same failed run
+    for i in range(4):
+        rows.append({
+            "ts": f"2026-12-15T01:0{i}:00+00:00",
+            "command": "verify",
+            "project": "proj_a",
+            "mode": "full",
+            "passed": False,
+            "failed_gates": ["code_bloat"],
+            "skipped_gates": ["pytest", "tsc", "e2e", "ast_grep"],
+            "skip_reasons": {
+                "pytest": "fail_fast_static_failed",
+                "tsc": "dependency_failed:code_bloat",
+                "e2e": "unsatisfied_dependencies",
+                "ast_grep": "ast-grep binary not installed",
+            },
+        })
+    # 4 legacy failed runs without skip_reasons (historical fail-fast records)
+    for i in range(4):
+        rows.append({
+            "ts": f"2026-12-14T17:0{i}:00+00:00",
+            "command": "verify",
+            "project": "proj_legacy",
+            "mode": "full",
+            "passed": False,
+            "failed_gates": ["code_bloat"],
+            "skipped_gates": ["vitest", "api_contract"],
+        })
+    # 3 legacy passed runs without skip_reasons (genuine optional binary skip)
+    for i in range(3):
+        rows.append({
+            "ts": f"2026-12-14T18:0{i}:00+00:00",
+            "command": "verify",
+            "project": "proj_legacy",
+            "mode": "full",
+            "passed": True,
+            "skipped_gates": ["tbls"],
+        })
+
+    digest = compute_digest(rows)
+    skip_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "frequent_skip"}
+    assert skip_targets == {"ast_grep", "tbls"}
+    assert dict(digest["top_skipped_gates"]) == {"ast_grep": 4, "tbls": 3}
