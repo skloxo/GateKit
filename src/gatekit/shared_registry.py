@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from pathlib import Path
@@ -24,7 +25,7 @@ def scan_shared_registry(
         return True, 0, 0.0, "", [], "no shared_registry"
 
     root = Path(project_root).resolve()
-    skip_dirs = {".git", "node_modules", "dist", "build", ".venv", "__pycache__", ".pytest_cache"}
+    skip_dirs = {".git", "node_modules", "dist", "build", ".venv", "venv", "__pycache__", ".pytest_cache"}
     compiled = [
         (
             item,
@@ -36,27 +37,29 @@ def scan_shared_registry(
     ]
     details: list[str] = []
     hits = 0
-    for fpath in root.rglob("*"):
-        if not fpath.is_file() or any(part in skip_dirs for part in fpath.parts):
-            continue
-        rel = normalize_rel_path(str(fpath.relative_to(root)))
-        text: str | None = None
-        for item, regexes, comp_rel, excludes in compiled:
-            if rel == comp_rel or (excludes and match_any_glob(rel, excludes)):
-                continue
-            if not match_any_glob(rel, item.get("paths", ["**/*"])):
-                continue
-            if text is None:
-                try:
-                    text = fpath.read_text(encoding="utf-8", errors="ignore")
-                except OSError:
-                    break
-            for ln_no, line in enumerate(text.splitlines(), 1):
-                if any(rx.search(line) for rx in regexes):
-                    hits += 1
-                    if len(details) < 15:
-                        details.append(f"[{item['id']}] {rel}:{ln_no} -> reuse {item['component']} ({item['message']})")
-                    break
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
+        base = Path(dirpath)
+        for fname in sorted(filenames):
+            fpath = base / fname
+            rel = normalize_rel_path(str(fpath.relative_to(root)))
+            text: str | None = None
+            for item, regexes, comp_rel, excludes in compiled:
+                if rel == comp_rel or (excludes and match_any_glob(rel, excludes)):
+                    continue
+                if not match_any_glob(rel, item.get("paths", ["**/*"])):
+                    continue
+                if text is None:
+                    try:
+                        text = fpath.read_text(encoding="utf-8", errors="ignore")
+                    except OSError:
+                        break
+                for ln_no, line in enumerate(text.splitlines(), 1):
+                    if any(rx.search(line) for rx in regexes):
+                        hits += 1
+                        if len(details) < 15:
+                            details.append(f"[{item['id']}] {rel}:{ln_no} -> reuse {item['component']} ({item['message']})")
+                        break
 
     dt = round(time.perf_counter() - t0, 3)
     summary = "clean" if hits == 0 else f"violations={hits}"

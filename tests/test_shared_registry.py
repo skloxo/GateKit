@@ -103,3 +103,36 @@ def test_ast_guard_hook_enforces_shared_registry(tmp_path: Path):
     msg = out["injectSteps"][0]["ephemeralMessage"]
     assert "[GK-HOOK]" in msg
     assert "imageCompressor.ts" in msg
+
+
+def test_shared_registry_prunes_venv_and_node_modules_and_handles_oserror(tmp_path: Path, monkeypatch):
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin" / "bad.ts").write_text("window.alert('x')\n", encoding="utf-8")
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+    (tmp_path / "node_modules" / "pkg" / "bad.ts").write_text("window.alert('x')\n", encoding="utf-8")
+    (tmp_path / "src").mkdir()
+    unreadable = tmp_path / "src" / "broken.ts"
+    unreadable.write_text("window.alert('x')\n", encoding="utf-8")
+
+    orig_read_text = Path.read_text
+
+    def _flaky_read(self: Path, *args, **kwargs):
+        if self.name == "broken.ts":
+            raise OSError("WinError 1920 simulated")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _flaky_read)
+
+    manifest = validate_manifest(
+        _base_manifest([
+            {
+                "id": "no-alert",
+                "component": "src/ui/Dialog.tsx",
+                "forbid_patterns": [r"window\.alert\("],
+                "paths": ["**/*.ts"],
+            }
+        ])
+    )
+    res = run_shared_registry_gate(tmp_path, manifest)
+    assert res.passed is True
+    assert res.errors == 0
