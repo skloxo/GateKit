@@ -48,8 +48,39 @@ def _installed_dist_version() -> str | None:
         return None
 
 
-def _refresh_editable_metadata(gk_root: Path, timeout_s: float = 15.0) -> bool:
-    """Refresh editable dist-info metadata silently (handles PEP 668 & missing setuptools)."""
+def _patch_dist_info_version_inplace(new_ver: str) -> bool:
+    """Safely update editable dist-info METADATA Version line without touching running .exe files."""
+    try:
+        dist = importlib.metadata.distribution("gatekit")
+        dist_path = getattr(dist, "_path", None)
+        if not dist_path:
+            return False
+        meta_file = Path(dist_path) / "METADATA"
+        if not meta_file.is_file():
+            return False
+        text = meta_file.read_text(encoding="utf-8")
+        updated_text, count = re.subn(
+            r"^Version:\s*.+$",
+            f"Version: {new_ver}",
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        if count != 1:
+            return False
+        if updated_text != text:
+            meta_file.write_text(updated_text, encoding="utf-8")
+        return True
+    except Exception:
+        return False
+
+
+def _refresh_editable_metadata(gk_root: Path, timeout_s: float = 15.0, *, target_version: str | None = None) -> bool:
+    """Refresh editable dist-info metadata silently (handles Windows .exe lock & PEP 668)."""
+    if sys.platform == "win32":
+        # Never run `pip install -e` while `gatekit.exe` is executing on Windows (file lock corrupts site-packages).
+        ver = target_version or _read_pyproject_version(gk_root / "pyproject.toml")
+        return _patch_dist_info_version_inplace(ver) if ver else False
     base = [sys.executable, "-m", "pip", "install", "--no-deps", "-e", str(gk_root), "-q"]
     attempts: list[list[str]] = []
     if sys.platform.startswith("linux"):
@@ -109,9 +140,12 @@ def check_and_refresh_gatekit(
                 if local_sha and remote_sha and local_sha != remote_sha:
                     pull = run_git(gk_root, ["pull", "--ff-only", "origin", "main"], timeout_s=10.0)
                     if pull.returncode == 0:
-                        updated = True
-                        reexec_needed = True
-                        notes.append(f"pulled origin/main ({local_sha[:7]} -> {remote_sha[:7]})")
+                        after = run_git(gk_root, ["rev-parse", "HEAD"], timeout_s=2.0)
+                        after_sha = after.stdout.strip() if after.returncode == 0 else ""
+                        if after_sha and after_sha != local_sha:
+                            updated = True
+                            reexec_needed = True
+                            notes.append(f"pulled origin/main ({local_sha[:7]} -> {after_sha[:7]})")
         except Exception:
             pass
 
@@ -119,7 +153,7 @@ def check_and_refresh_gatekit(
     src_ver = _read_pyproject_version(pyproject)
     dist_ver = _installed_dist_version()
     if src_ver and dist_ver != src_ver:
-        if _refresh_editable_metadata(gk_root):
+        if _refresh_editable_metadata(gk_root, target_version=src_ver):
             updated = True
             notes.append(f"refreshed dist-info ({dist_ver or '-'} -> {src_ver})")
 
