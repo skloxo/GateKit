@@ -323,6 +323,8 @@ def resolve_builtin_gate(
             openapi_cmd=cfg.get("openapi_cmd"),
             ignore_paths=cfg.get("ignore_paths"),
             strict_zombie_routes=bool(cfg.get("strict_zombie_routes", False)),
+            include_tests=bool(cfg.get("include_tests", False)),
+            timeout_s=float(cfg.get("timeout_s", 60.0)),
             strict=strict,
         )
 

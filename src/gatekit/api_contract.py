@@ -13,6 +13,8 @@ _PARAM_OPENAPI_RE = re.compile(r"\{[^}]+\}")
 _PARAM_JS_RE = re.compile(r"\$\{[^}]+\}")
 _FRONTEND_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx"})
 _SKIP_DIRS = frozenset({"node_modules", "dist", "build", ".git", ".venv", "__pycache__"})
+_TEST_DIRS = frozenset({"__tests__", "__mocks__"})
+_TEST_FILE_RE = re.compile(r"\.(?:test|spec)\.[A-Za-z0-9]+$", re.IGNORECASE)
 
 
 def normalize_api_route(raw: str) -> str:
@@ -28,6 +30,8 @@ def normalize_api_route(raw: str) -> str:
 def extract_frontend_routes(
     frontend_root: Path,
     api_prefix: str = "/api",
+    *,
+    include_tests: bool = False,
 ) -> dict[str, list[str]]:
     """Scan frontend TS/JS sources for API route strings starting with api_prefix."""
     prefix = "/" + api_prefix.strip("/") if api_prefix.strip("/") else ""
@@ -41,6 +45,8 @@ def extract_frontend_routes(
         if not fpath.is_file() or fpath.suffix.lower() not in _FRONTEND_EXTS:
             continue
         if any(p in _SKIP_DIRS for p in fpath.parts):
+            continue
+        if not include_tests and (any(p in _TEST_DIRS for p in fpath.parts) or _TEST_FILE_RE.search(fpath.name)):
             continue
         text = fpath.read_text(encoding="utf-8", errors="ignore")
         for ln_no, line in enumerate(text.splitlines(), 1):
@@ -58,6 +64,7 @@ def load_backend_routes(
     openapi_file: str | None = None,
     openapi_cmd: list[str] | None = None,
     api_prefix: str = "/api",
+    timeout_s: float = 60.0,
 ) -> tuple[set[str] | None, str]:
     """Load normalized backend OpenAPI paths from a JSON file or stdout command."""
     raw_text = ""
@@ -67,15 +74,19 @@ def load_backend_routes(
             return None, f"missing openapi_file: {openapi_file}"
         raw_text = fpath.read_text(encoding="utf-8", errors="replace")
     elif openapi_cmd:
-        res = subprocess.run(
-            openapi_cmd,
-            cwd=str(project_root),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-        )
+        eff_timeout = max(5.0, float(timeout_s))
+        try:
+            res = subprocess.run(
+                openapi_cmd,
+                cwd=str(project_root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=eff_timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f"openapi_cmd timed out after {eff_timeout:.0f}s"
         if res.returncode != 0:
             err = (res.stderr or res.stdout or f"exit={res.returncode}").strip().splitlines()[0]
             return None, f"openapi_cmd failed: {err[:180]}"
@@ -109,6 +120,8 @@ def check_api_contract(
     openapi_cmd: list[str] | None = None,
     ignore_paths: list[str] | None = None,
     strict_zombie_routes: bool = False,
+    include_tests: bool = False,
+    timeout_s: float = 60.0,
     strict: bool = False,
 ) -> dict[str, Any]:
     """Cross-check frontend API calls against backend OpenAPI routes."""
@@ -121,14 +134,14 @@ def check_api_contract(
         return {"gate": "api_contract", "passed": True, "skipped": True, "skip_reason": "unconfigured api_contract"}
 
     backend_routes, err = load_backend_routes(
-        root, openapi_file=openapi_file, openapi_cmd=openapi_cmd, api_prefix=api_prefix
+        root, openapi_file=openapi_file, openapi_cmd=openapi_cmd, api_prefix=api_prefix, timeout_s=timeout_s
     )
     dt = round(time.perf_counter() - t0, 3)
     if backend_routes is None:
         return {"gate": "api_contract", "passed": False, "errors": 1, "duration_s": dt, "summary": err}
 
     ignored = {normalize_api_route(p) for p in (ignore_paths or [])}
-    fe_calls = extract_frontend_routes(fe_root, api_prefix=api_prefix)
+    fe_calls = extract_frontend_routes(fe_root, api_prefix=api_prefix, include_tests=include_tests)
     fe_routes = set(fe_calls.keys()) - ignored
     be_routes = backend_routes - ignored
 
@@ -165,6 +178,8 @@ def run_api_contract_gate(
     openapi_cmd: list[str] | None = None,
     ignore_paths: list[str] | None = None,
     strict_zombie_routes: bool = False,
+    include_tests: bool = False,
+    timeout_s: float = 60.0,
     strict: bool = False,
 ) -> Any:
     """Run declarative frontend-backend API contract cross-check."""
@@ -179,6 +194,8 @@ def run_api_contract_gate(
             openapi_cmd=openapi_cmd,
             ignore_paths=ignore_paths,
             strict_zombie_routes=strict_zombie_routes,
+            include_tests=include_tests,
+            timeout_s=timeout_s,
             strict=strict,
         )
     )

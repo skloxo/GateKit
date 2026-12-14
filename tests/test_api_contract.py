@@ -64,3 +64,42 @@ def test_api_contract_passes_when_all_routes_match(tmp_path: Path):
     assert res.passed is True
     assert res.errors == 0
     assert res.warnings == 0
+
+
+def test_api_contract_skips_frontend_test_files_by_default(tmp_path: Path):
+    fe = tmp_path / "frontend" / "src"
+    (fe / "__tests__").mkdir(parents=True)
+    (fe / "items.ts").write_text("fetch('/api/items');\n", encoding="utf-8")
+    (fe / "items.test.ts").write_text("fetch('/api/items/mock-id-1');\n", encoding="utf-8")
+    (fe / "items.spec.tsx").write_text("fetch('/api/items/mock-spec');\n", encoding="utf-8")
+    (fe / "__tests__" / "helper.ts").write_text("fetch('/api/items/mock-dir');\n", encoding="utf-8")
+    (tmp_path / "openapi.json").write_text(json.dumps({"paths": {"/api/items": {"get": {}}}}), encoding="utf-8")
+
+    res_default = run_api_contract_gate(tmp_path, openapi_file="openapi.json")
+    assert res_default.passed is True
+    assert res_default.errors == 0
+
+    res_with_tests = run_api_contract_gate(tmp_path, openapi_file="openapi.json", include_tests=True)
+    assert res_with_tests.passed is False
+    assert res_with_tests.errors == 3
+
+
+def test_api_contract_handles_openapi_cmd_timeout(tmp_path: Path, monkeypatch):
+    import subprocess
+    from gatekit import api_contract
+
+    fe = tmp_path / "frontend" / "src"
+    fe.mkdir(parents=True)
+    (fe / "a.ts").write_text("fetch('/api/a');\n", encoding="utf-8")
+
+    seen: list[float] = []
+
+    def _fake_run(*_a, **kw):
+        seen.append(float(kw.get("timeout", 0)))
+        raise subprocess.TimeoutExpired(cmd=["fake"], timeout=kw["timeout"])
+
+    monkeypatch.setattr(api_contract.subprocess, "run", _fake_run)
+    res = run_api_contract_gate(tmp_path, openapi_cmd=["fake"], timeout_s=45.0)
+    assert res.passed is False
+    assert seen == [45.0]
+    assert "timed out after 45s" in res.summary
