@@ -218,17 +218,20 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                     "message": f"Project `{proj}` recent smoothness score is low ({recent_s:.2f}/5, 5=best).",
                 })
 
-    # 4. Target project health: pass rate, slow heavy_p50, latency regression
+    # 4. Target project health: pass rate (recent window + auto-clear on recovery), slow heavy_p50, latency regression
     for proj, rows in sorted(by_proj_runs.items()):
-        total = len(rows)
-        passed = sum(1 for r in rows if r.get("passed") is True)
-        if total >= 3 and (passed / total) < 0.80:
+        ordered = sorted(rows, key=lambda r: str(r.get("ts") or ""))
+        window = ordered[-10:]
+        total = len(window)
+        passed = sum(1 for r in window if r.get("passed") is True)
+        recovered = len(window) >= 2 and all(r.get("passed") is True for r in window[-2:])
+        if total >= 3 and (passed / total) < 0.80 and not recovered:
             for_projects.append({
                 "type": "low_pass_rate",
                 "project": proj,
-                "message": f"Pass rate is {passed}/{total} ({(passed / total) * 100:.1f}% < 80%).",
+                "message": f"Recent pass rate is {passed}/{total} ({(passed / total) * 100:.1f}% < 80%).",
             })
-        heavies = [float(r["heavy_duration_s"]) for r in rows if r.get("heavy_duration_s") is not None]
+        heavies = [float(r["heavy_duration_s"]) for r in ordered if r.get("heavy_duration_s") is not None]
         if heavies:
             p50 = _percentile(heavies, 50)
             if p50 > 60.0:

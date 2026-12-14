@@ -119,3 +119,27 @@ def test_digest_reads_smoothness_and_legacy_friction(tmp_path: Path, monkeypatch
     digest = compute_digest(load_metrics(mpath))
     low_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "low_smoothness"}
     assert low_targets == {"smooth_low", "legacy_low"}
+
+
+def test_digest_low_pass_rate_auto_clears_on_recovery_and_uses_recent_window():
+    # 1. Recovered project (out-of-order shards: 2 early fails + 2 latest passes) -> auto-cleared
+    rows = [
+        {"ts": "2026-12-14T03:15:00+00:00", "command": "verify", "project": "recovered", "passed": True, "duration_s": 1.0},
+        {"ts": "2026-12-14T02:49:00+00:00", "command": "verify", "project": "recovered", "passed": False, "duration_s": 1.0},
+        {"ts": "2026-12-14T03:01:00+00:00", "command": "verify", "project": "recovered", "passed": True, "duration_s": 1.0},
+        {"ts": "2026-12-14T02:50:00+00:00", "command": "verify", "project": "recovered", "passed": False, "duration_s": 1.0},
+        # 2. Still-failing project (F, T, F) -> still alerts
+        {"ts": "2026-12-14T01:00:00+00:00", "command": "verify", "project": "flaky", "passed": False, "duration_s": 1.0},
+        {"ts": "2026-12-14T02:00:00+00:00", "command": "verify", "project": "flaky", "passed": True, "duration_s": 1.0},
+        {"ts": "2026-12-14T03:00:00+00:00", "command": "verify", "project": "flaky", "passed": False, "duration_s": 1.0},
+    ]
+    # 3. Old failures pushed out of recent 10-run window (5 old fails + 9 passes + 1 fail = 9/10 >= 80%)
+    for i in range(5):
+        rows.append({"ts": f"2026-12-10T0{i}:00:00+00:00", "command": "verify", "project": "windowed", "passed": False, "duration_s": 1.0})
+    for i in range(9):
+        rows.append({"ts": f"2026-12-14T0{i}:00:00+00:00", "command": "verify", "project": "windowed", "passed": True, "duration_s": 1.0})
+    rows.append({"ts": "2026-12-14T10:00:00+00:00", "command": "verify", "project": "windowed", "passed": False, "duration_s": 1.0})
+
+    digest = compute_digest(rows)
+    low_projs = {a["project"] for a in digest["for_projects"] if a["type"] == "low_pass_rate"}
+    assert low_projs == {"flaky"}
