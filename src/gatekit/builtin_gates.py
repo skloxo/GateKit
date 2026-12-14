@@ -353,6 +353,17 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "deptry":
+        from .deptry_gate import run_deptry_gate
+
+        return lambda ctx: run_deptry_gate(
+            ctx.repo_root,
+            targets=cfg.get("targets"),
+            ignore=cfg.get("ignore"),
+            requirements_files=cfg.get("requirements_files"),
+            strict=strict,
+        )
+
     if builtin == "tbls":
         from .tbls_gate import run_tbls_gate
 

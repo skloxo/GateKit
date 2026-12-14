@@ -89,6 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_au.add_argument("--vulture", action="store_true", help="Include Vulture Python dead-code check")
     p_au.add_argument("--anti-fake-ui", action="store_true", help="Include bundled Anti-Fake-UI ast-grep ruleset")
     p_au.add_argument("--ruff", action="store_true", help="Include Ruff Python static syntax & undefined-name check")
+    p_au.add_argument("--deptry", action="store_true", help="Include Deptry Python dependency hygiene check")
     p_au.add_argument("--strict", action="store_true", help="Fail instead of skipping when tools or configs are missing")
     p_au.add_argument("--json", action="store_true", help="Emit JSON output")
     p_au.set_defaults(func=_cmd_audit)

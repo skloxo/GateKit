@@ -315,6 +315,22 @@ def run_doctor(
             detail="not installed (tbls gate will SKIP unless --strict)",
         ))
 
+    # 8d. deptry (optional Python dependency hygiene gate)
+    d_bin = find_tool_binary("deptry", "deptry", "DEPTRY_BIN")
+    if d_bin:
+        checks.append(DoctorCheck(
+            name="deptry",
+            status="ok",
+            detail=_probe_version([str(d_bin), "--version"]),
+            path=str(d_bin),
+        ))
+    else:
+        checks.append(DoctorCheck(
+            name="deptry",
+            status="warn",
+            detail="not installed (deptry gate will SKIP unless --strict)",
+        ))
+
     # 9. Antigravity hook
     hook_file = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME / "hooks.json"
     if hook_file.is_file():

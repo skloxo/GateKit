@@ -250,52 +250,13 @@ def run_knip_gate(
     )
 
 
-def run_jscpd_gate(
-    project_root: Path,
-    *,
-    config_file: str | None = None,
-    strict: bool = False,
-) -> AuditGateResult:
-    project_root = Path(project_root).resolve()
-    explicit_cfg = config_file is not None
-    cfg_rel = config_file or ".jscpd.json"
-    cfg = project_root / cfg_rel
-    if not cfg.is_file():
-        if explicit_cfg or strict:
-            return AuditGateResult("jscpd", False, errors=1, summary=f"missing config: {cfg_rel}")
-        return AuditGateResult("jscpd", True, skipped=True, skip_reason=f"no {cfg_rel}")
-    tool_cmd = _find_node_tool_cmd(project_root, project_root, "jscpd")
-    if not tool_cmd:
-        if strict:
-            return AuditGateResult("jscpd", False, errors=1, summary="jscpd/npx not found")
-        return AuditGateResult("jscpd", True, skipped=True, skip_reason="jscpd/npx not found")
-
-    t0 = time.perf_counter()
-    res = subprocess.run(
-        [*tool_cmd, "--config", str(cfg), "--silent"],
-        cwd=str(project_root),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-    )
-    dt = round(time.perf_counter() - t0, 3)
-    ok = res.returncode == 0
-    line = next((ln.strip() for ln in (res.stdout + "\n" + res.stderr).splitlines() if "Duplications" in ln or "threshold" in ln.lower()), f"exit={res.returncode}")
-    return AuditGateResult(
-        gate="jscpd",
-        passed=ok,
-        errors=0 if ok else 1,
-        duration_s=dt,
-        summary=line,
-        details=[] if ok else [line],
-    )
+from .jscpd_gate import run_jscpd_gate  # noqa: E402
 
 
-AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract", "tbls", "ruff"})
+AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract", "tbls", "ruff", "deptry"})
 
 from .api_contract import run_api_contract_gate  # noqa: E402
+from .deptry_gate import run_deptry_gate  # noqa: E402
 from .ruff_gate import run_ruff_gate  # noqa: E402
 from .tbls_gate import run_tbls_gate  # noqa: E402
 
@@ -392,6 +353,7 @@ def run_project_audits(
     include_vulture: bool = False,
     include_anti_fake_ui: bool = False,
     include_ruff: bool = False,
+    include_deptry: bool = False,
     manifest: dict[str, Any] | None = None,
     strict: bool = False,
 ) -> list[AuditGateResult]:
@@ -473,6 +435,16 @@ def run_project_audits(
                         strict=strict,
                     )
                 )
+            elif bname == "deptry":
+                results.append(
+                    run_deptry_gate(
+                        project_root,
+                        targets=cfg.get("targets"),
+                        ignore=cfg.get("ignore"),
+                        requirements_files=cfg.get("requirements_files"),
+                        strict=strict,
+                    )
+                )
             elif bname == "tbls":
                 results.append(
                     run_tbls_gate(
@@ -502,6 +474,8 @@ def run_project_audits(
         results.append(run_ast_grep_gate(project_root, preset="anti_fake_ui", strict=strict))
     if include_ruff and "ruff" not in seen_types:
         results.append(run_ruff_gate(project_root, strict=strict))
+    if include_deptry and "deptry" not in seen_types:
+        results.append(run_deptry_gate(project_root, strict=strict))
     if manifest and manifest.get("shared_registry"):
         results.append(run_shared_registry_gate(project_root, manifest))
     return results
