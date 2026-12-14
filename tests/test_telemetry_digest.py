@@ -105,3 +105,17 @@ def test_extract_rule_hits_parses_bracketed_rule_ids():
         "plain detail without tag",
     ])
     assert hits == {"ui-data-table": 2, "no-pdb": 1}
+
+
+def test_digest_reads_smoothness_and_legacy_friction(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    record_feedback(project="smooth_ok", recall=5, fp=0, smoothness=5, metrics_path=mpath)
+    record_feedback(project="smooth_low", recall=5, fp=0, smoothness=2, metrics_path=mpath)
+    # Legacy row with only `friction` key
+    with mpath.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ts": "2026-12-14T00:00:00+00:00", "command": "feedback", "project": "legacy_low", "recall": 5, "fp": 0, "friction": 2}) + "\n")
+
+    digest = compute_digest(load_metrics(mpath))
+    low_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "low_smoothness"}
+    assert low_targets == {"smooth_low", "legacy_low"}

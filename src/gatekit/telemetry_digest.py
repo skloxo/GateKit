@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .builtin_gates import DEFAULT_SECRET_PATTERNS
-from .metrics import _locked_append_handle, _percentile, resolve_metrics_path
+from .metrics import _locked_append_handle, _percentile, extract_feedback_smoothness, resolve_metrics_path
 
 _RULE_TAG_RE = re.compile(r"^\[([A-Za-z0-9_.:-]+)\]")
 _MAX_SNIPPET_CHARS = 500
@@ -191,7 +191,7 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "message": f"Project `{proj}` reported {total_fp} false positive(s) in feedback.",
             })
         recalls = [int(r["recall"]) for r in fb_rows if r.get("recall") is not None]
-        frictions = [int(r["friction"]) for r in fb_rows if r.get("friction") is not None]
+        smoothness_scores = [s for r in fb_rows if (s := extract_feedback_smoothness(r)) is not None]
         if recalls:
             recent = recalls[-5:]
             recent_avg = sum(recent) / len(recent)
@@ -209,13 +209,13 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                         "target": proj,
                         "message": f"Project `{proj}` recall dropped from {base_avg:.2f} to {recent_avg:.2f}.",
                     })
-        if frictions:
-            recent_f = sum(frictions[-5:]) / len(frictions[-5:])
-            if recent_f <= 3.5:
+        if smoothness_scores:
+            recent_s = sum(smoothness_scores[-5:]) / len(smoothness_scores[-5:])
+            if recent_s <= 3.5:
                 for_gatekit.append({
-                    "type": "high_friction",
+                    "type": "low_smoothness",
                     "target": proj,
-                    "message": f"Project `{proj}` recent smoothness/friction score is low ({recent_f:.2f}/5).",
+                    "message": f"Project `{proj}` recent smoothness score is low ({recent_s:.2f}/5, 5=best).",
                 })
 
     # 4. Target project health: pass rate, slow heavy_p50, latency regression

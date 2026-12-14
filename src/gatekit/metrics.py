@@ -217,22 +217,32 @@ def record_metric(
         return None
 
 
+def extract_feedback_smoothness(row: dict[str, Any]) -> int | None:
+    """Read feedback smoothness score (1-5, 5=best) with fallback to legacy `friction` field."""
+    raw = row.get("smoothness")
+    if raw is None:
+        raw = row.get("friction")
+    return int(raw) if raw is not None else None
+
+
 def record_feedback(
     *,
     project: str,
     recall: int,
     fp: int,
-    friction: int,
+    smoothness: int | None = None,
+    friction: int | None = None,
     note: str = "",
     metrics_path: str | Path | None = None,
 ) -> Path | None:
     """Append an Agent 4-dimension evaluation record to local JSONL (fail-open)."""
+    score = smoothness if smoothness is not None else friction
     if not (1 <= int(recall) <= 5):
         raise ValueError("recall must be between 1 and 5")
     if int(fp) < 0:
         raise ValueError("fp must be >= 0")
-    if not (1 <= int(friction) <= 5):
-        raise ValueError("friction must be between 1 and 5")
+    if score is None or not (1 <= int(score) <= 5):
+        raise ValueError("smoothness must be between 1 and 5")
     if os.environ.get("GATEKIT_DISABLE_METRICS", "").strip() in {"1", "true", "yes"}:
         return None
     target = resolve_metrics_path(metrics_path)
@@ -244,7 +254,8 @@ def record_feedback(
         "duration_s": 0.0,
         "recall": int(recall),
         "fp": int(fp),
-        "friction": int(friction),
+        "smoothness": int(score),
+        "friction": int(score),
         "note": note.strip()[:240],
     }
     try:
@@ -326,7 +337,8 @@ def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
     recalls = [int(r["recall"]) for r in fb_rows if r.get("recall") is not None]
     fps = [int(r["fp"]) for r in fb_rows if r.get("fp") is not None]
-    frictions = [int(r["friction"]) for r in fb_rows if r.get("friction") is not None]
+    smoothness_scores = [s for r in fb_rows if (s := extract_feedback_smoothness(r)) is not None]
+    avg_smooth = round(sum(smoothness_scores) / len(smoothness_scores), 2) if smoothness_scores else None
     notes = [str(r["note"]).strip() for r in fb_rows if str(r.get("note") or "").strip()]
 
     return {
@@ -342,7 +354,8 @@ def _summarize_group(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "feedback_count": len(fb_rows),
         "avg_recall": round(sum(recalls) / len(recalls), 2) if recalls else None,
         "total_fp": sum(fps) if fps else 0,
-        "avg_friction": round(sum(frictions) / len(frictions), 2) if frictions else None,
+        "avg_smoothness": avg_smooth,
+        "avg_friction": avg_smooth,
         "latest_note": notes[-1] if notes else "",
     }
 
@@ -404,7 +417,7 @@ def format_stats_text(stats: dict[str, Any]) -> str:
     if ov["feedback_count"]:
         lines.append(
             f"  Feedback: count={ov['feedback_count']} avg_recall={ov['avg_recall']} "
-            f"total_fp={ov['total_fp']} avg_friction={ov['avg_friction']}"
+            f"total_fp={ov['total_fp']} avg_smoothness={ov['avg_smoothness']}"
         )
     if stats["by_command"]:
         cmd_str = ", ".join(f"{k}={v}" for k, v in sorted(stats["by_command"].items()))
@@ -415,7 +428,7 @@ def format_stats_text(stats: dict[str, Any]) -> str:
         hv = f" heavy_p50={item['p50_heavy_s']:.2f}s" if item["p50_heavy_s"] is not None else ""
         hk = f" hook={item['hook_blocked']}/{item['hook_events']}" if item["hook_events"] else ""
         fb = (
-            f" fb={item['feedback_count']}(recall={item['avg_recall']},fp={item['total_fp']},friction={item['avg_friction']})"
+            f" fb={item['feedback_count']}(recall={item['avg_recall']},fp={item['total_fp']},smoothness={item['avg_smoothness']})"
             if item["feedback_count"]
             else ""
         )

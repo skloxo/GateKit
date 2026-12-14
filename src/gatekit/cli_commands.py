@@ -203,7 +203,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"{gk_tag} {passed_n}/{len(sched.results)} | {sched.total_duration_s:.2f}s | stamp={stamp_fp}"
         )
         print(
-            f"[GK-RATE] gatekit feedback --project {proj['name']} --recall <1-5> --fp <N> --friction <1-5> --note \"...\""
+            f"[GK-RATE] gatekit feedback --project {proj['name']} --recall <1-5> --fp <N> --smoothness <1-5> --note \"...\"  # (5=best)"
         )
     return 0 if sched.all_passed else 1
 
@@ -256,7 +256,7 @@ def _cmd_release_check(args: argparse.Namespace) -> int:
             f"{gk_tag} | base={res.base_ref or '-'}"
         )
         print(
-            f"[GK-RATE] gatekit feedback --project {proj_name} --recall <1-5> --fp <N> --friction <1-5> --note \"...\""
+            f"[GK-RATE] gatekit feedback --project {proj_name} --recall <1-5> --fp <N> --smoothness <1-5> --note \"...\"  # (5=best)"
         )
     return 0 if res.ok else 1
 
@@ -427,12 +427,13 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
 
 def _cmd_feedback(args: argparse.Namespace) -> int:
+    smoothness = args.smoothness if args.smoothness is not None else args.friction
     try:
         written = record_feedback(
             project=args.project,
             recall=args.recall,
             fp=args.fp,
-            friction=args.friction,
+            smoothness=smoothness,
             note=args.note or "",
             metrics_path=args.metrics_path,
         )
@@ -445,7 +446,8 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
         "project": args.project,
         "recall": args.recall,
         "fp": args.fp,
-        "friction": args.friction,
+        "smoothness": smoothness,
+        "friction": smoothness,
         "note": (args.note or "").strip(),
     }
     if args.json:
@@ -453,7 +455,7 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
     else:
         print(
             f">>> GateKit Feedback [{args.project}] "
-            f"recall={args.recall}/5 fp={args.fp} friction={args.friction}/5"
+            f"recall={args.recall}/5 fp={args.fp} smoothness={smoothness}/5"
         )
     return 0
 

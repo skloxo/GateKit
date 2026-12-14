@@ -80,8 +80,8 @@ gatekit doctor --repo /path/to/your-project [--strict]
 # 8. Summarize local telemetry (pass rate, P50/P95 latency by project)
 gatekit stats [--project <name>] [--days 7]
 
-# 9. Record 4-dimension agent quality feedback (recall / false positives / friction)
-gatekit feedback --project <name> --recall 5 --fp 0 --friction 5 --note "clean pass"
+# 9. Record 4-dimension agent quality feedback (recall / false positives / smoothness, 5=best)
+gatekit feedback --project <name> --recall 5 --fp 0 --smoothness 5 --note "clean pass"
 ```
 
 ## Declarative `gate_manifest.json`

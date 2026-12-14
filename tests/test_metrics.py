@@ -169,8 +169,42 @@ def test_feedback_cli_and_hook_telemetry_in_stats(tmp_path: Path, capsys, monkey
     assert ov["feedback_count"] == 1
     assert ov["avg_recall"] == 5.0
     assert ov["total_fp"] == 1
+    assert ov["avg_smoothness"] == 4.0
     assert ov["avg_friction"] == 4.0
     assert ov["latest_note"] == "caught tsc issue"
+
+
+def test_feedback_smoothness_flag_and_legacy_jsonl_compat(tmp_path: Path, capsys, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    monkeypatch.setenv("GATEKIT_METRICS_PATH", str(mpath))
+
+    # Legacy JSONL record containing only `friction` (no `smoothness`)
+    mpath.write_text(
+        json.dumps({"ts": "2026-12-14T00:00:00+00:00", "command": "feedback", "project": "demo", "recall": 5, "fp": 0, "friction": 3}) + "\n",
+        encoding="utf-8",
+    )
+
+    rc_new = cli_main([
+        "feedback",
+        "--project", "demo",
+        "--recall", "5",
+        "--fp", "0",
+        "--smoothness", "5",
+        "--note", "very smooth",
+        "--json",
+    ])
+    assert rc_new == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["smoothness"] == 5
+    assert payload["friction"] == 5
+
+    rc_st = cli_main(["stats", "--project", "demo", "--json"])
+    assert rc_st == 0
+    ov = json.loads(capsys.readouterr().out)["overall"]
+    assert ov["feedback_count"] == 2
+    assert ov["avg_smoothness"] == 4.0
+    assert ov["avg_friction"] == 4.0
 
 
 def test_gk_proof_receipt_and_hook_banner(tmp_path: Path, capsys):
@@ -187,6 +221,8 @@ def test_gk_proof_receipt_and_hook_banner(tmp_path: Path, capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert "[GK-PROOF] proofdemo v0.1.0 | mode=full | PASS" in out
+    assert "--smoothness <1-5>" in out
+    assert "(5=best)" in out
 
     # 2. Verify [GK-HOOK] banner in pre-invocation
     payload = {"conversationId": f"proof-{tmp_path.name}"}

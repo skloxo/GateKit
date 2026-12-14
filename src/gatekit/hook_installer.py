@@ -157,8 +157,8 @@ def install_antigravity_hook(
         "single-repo test commands, domain globs, or ignore paths belong in that repo's own `gate_manifest.json` and backlog; "
         "only cross-project engine bugs, generic `init` stack detection, or reusable builtin gates belong in the GateKit backlog.\n"
         "6. **Post-Task Rating Loop (结案随手评分)**: After completing any task gated by `gatekit verify` or `release-check`, "
-        "run `gatekit feedback --project <name> --recall <1-5> --fp <N> --friction <1-5> --note \"...\"` once before handoff "
-        "so recall, false-positive count, and friction stay observable in `gatekit stats`.\n",
+        "run `gatekit feedback --project <name> --recall <1-5> --fp <N> --smoothness <1-5> --note \"...\"` (5=best) once before handoff "
+        "so recall, false-positive count, and smoothness stay observable in `gatekit stats`.\n",
         encoding="utf-8",
     )
 

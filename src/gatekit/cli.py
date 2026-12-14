@@ -154,11 +154,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_st.set_defaults(func=_cmd_stats)
 
     # feedback (Agent 4-dimension rating ingestion)
-    p_fb = sub.add_parser("feedback", help="Record Agent 4-dimension rating (recall/fp/friction) to telemetry")
+    p_fb = sub.add_parser("feedback", help="Record Agent 4-dimension rating (recall/fp/smoothness) to telemetry")
     p_fb.add_argument("--project", required=True, help="Target project name")
-    p_fb.add_argument("--recall", type=int, required=True, help="Recall score (1-5)")
-    p_fb.add_argument("--fp", type=int, default=0, help="False positive count (>=0)")
-    p_fb.add_argument("--friction", type=int, required=True, help="Onboarding/usage smoothness (1-5)")
+    p_fb.add_argument("--recall", type=int, required=True, help="Recall score (1=worst..5=best)")
+    p_fb.add_argument("--fp", type=int, default=0, help="False positive count (>=0, 0=best)")
+    score_grp = p_fb.add_mutually_exclusive_group(required=True)
+    score_grp.add_argument(
+        "--smoothness",
+        type=int,
+        default=None,
+        help="Usage smoothness score (1=bumpy..5=smooth, 5=best)",
+    )
+    score_grp.add_argument(
+        "--friction",
+        type=int,
+        default=None,
+        help="Legacy alias for --smoothness (1=worst..5=best; prefer --smoothness)",
+    )
     p_fb.add_argument("--note", default="", help="Optional short feedback note")
     p_fb.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
     p_fb.add_argument("--json", action="store_true", help="Emit JSON output")
