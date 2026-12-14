@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
 
 from . import get_version_info
+from .self_update import check_and_refresh_gatekit
 from .cli_commands import (
     _cmd_audit,
     _cmd_doctor,
@@ -38,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
         "-V", "--version",
         action="version",
         version=f"gatekit {get_version_info()}",
+    )
+    parser.add_argument(
+        "--no-auto-update",
+        action="store_true",
+        help="Skip pre-run GateKit latest-version check and refresh",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -156,7 +164,16 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     _configure_stdio()
     parser = build_parser()
-    args = parser.parse_args(argv)
+    raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
+    args = parser.parse_args(raw_argv)
+    if not getattr(args, "no_auto_update", False):
+        su = check_and_refresh_gatekit(command=args.command)
+        if su.updated and su.message:
+            print(f"[GK-UPDATE] {su.message}", file=sys.stderr)
+        if su.reexec_needed:
+            env = dict(os.environ, GATEKIT_SELF_UPDATED="1")
+            res = subprocess.run([sys.executable, "-m", "gatekit", *raw_argv], env=env)
+            return int(res.returncode)
     return int(args.func(args))
 
 
