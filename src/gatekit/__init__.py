@@ -7,6 +7,7 @@ from .audit_gates import (
     run_knip_gate,
     run_project_audits,
     run_shacl_gate,
+    run_tbls_gate,
 )
 from .builtin_gates import (
     check_code_bloat,
@@ -146,6 +147,7 @@ __all__ = [
     "run_shacl_gate",
     "run_knip_gate",
     "run_jscpd_gate",
+    "run_tbls_gate",
     "run_project_audits",
     "check_code_bloat",
     "check_i18n_parity",

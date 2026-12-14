@@ -293,9 +293,10 @@ def run_jscpd_gate(
     )
 
 
-AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract"})
+AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract", "tbls"})
 
 from .api_contract import run_api_contract_gate  # noqa: E402
+from .tbls_gate import run_tbls_gate  # noqa: E402
 
 
 def _find_vulture_cmd() -> list[str] | None:
@@ -456,6 +457,18 @@ def run_project_audits(
                         openapi_cmd=cfg.get("openapi_cmd"),
                         ignore_paths=cfg.get("ignore_paths"),
                         strict_zombie_routes=bool(cfg.get("strict_zombie_routes", False)),
+                        strict=strict,
+                    )
+                )
+            elif bname == "tbls":
+                results.append(
+                    run_tbls_gate(
+                        project_root,
+                        dsn=cfg.get("dsn"),
+                        db_path=cfg.get("db_path"),
+                        db_cmd=cfg.get("db_cmd"),
+                        config_file=cfg.get("config_file"),
+                        er_output=cfg.get("er_output"),
                         strict=strict,
                     )
                 )

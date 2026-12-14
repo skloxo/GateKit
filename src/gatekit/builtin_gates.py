@@ -326,4 +326,17 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "tbls":
+        from .tbls_gate import run_tbls_gate
+
+        return lambda ctx: run_tbls_gate(
+            ctx.repo_root,
+            dsn=cfg.get("dsn"),
+            db_path=cfg.get("db_path"),
+            db_cmd=cfg.get("db_cmd"),
+            config_file=cfg.get("config_file"),
+            er_output=cfg.get("er_output"),
+            strict=strict,
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

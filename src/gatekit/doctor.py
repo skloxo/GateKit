@@ -283,6 +283,22 @@ def run_doctor(
             detail="not installed (vulture gate will SKIP unless --strict)",
         ))
 
+    # 8c. tbls (optional DB schema & FK lint)
+    tbls_bin = find_tool_binary("tbls", "tbls", "TBLS_BIN")
+    if tbls_bin:
+        checks.append(DoctorCheck(
+            name="tbls",
+            status="ok",
+            detail=_probe_version([str(tbls_bin), "version"]),
+            path=str(tbls_bin),
+        ))
+    else:
+        checks.append(DoctorCheck(
+            name="tbls",
+            status="warn",
+            detail="not installed (tbls gate will SKIP unless --strict)",
+        ))
+
     # 9. Antigravity hook
     hook_file = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME / "hooks.json"
     if hook_file.is_file():
