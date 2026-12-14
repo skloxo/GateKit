@@ -11,8 +11,10 @@ import fnmatch
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -105,6 +107,19 @@ def _find_sgconfig(target_file: Path, max_depth: int = 10) -> Path | None:
     return _find_upward(target_file, "sgconfig.yml", max_depth=max_depth)
 
 
+def _match_glob(rel: str, pattern: str) -> bool:
+    pat = str(pattern).replace("\\", "/").lstrip("./")
+    if pat in {"**/*", "*"}:
+        return True
+    if fnmatch.fnmatch(rel, pat):
+        return True
+    if "/**/" in pat and fnmatch.fnmatch(rel, pat.replace("/**/", "/")):
+        return True
+    if pat.startswith("**/") and fnmatch.fnmatch(rel, pat[3:]):
+        return True
+    return False
+
+
 def _check_shared_registry(target: Path) -> list[str]:
     """Check a single edited file against gate_manifest.json shared_registry (stdlib-only)."""
     manifest_path = _find_upward(target, "gate_manifest.json")
@@ -128,11 +143,11 @@ def _check_shared_registry(target: Path) -> list[str]:
         patterns = entry.get("forbid_patterns") or []
         if not comp or rel == comp or not isinstance(patterns, list):
             continue
-        excludes = [str(e).replace("\\", "/").lstrip("./") for e in (entry.get("exclude") or [])]
-        if any(fnmatch.fnmatch(rel, ex) for ex in excludes):
+        excludes = [str(e) for e in (entry.get("exclude") or [])]
+        if any(_match_glob(rel, ex) for ex in excludes):
             continue
         paths = entry.get("paths") or ["**/*"]
-        if not any(fnmatch.fnmatch(rel, str(p).lstrip("./")) or str(p) == "**/*" for p in paths):
+        if not any(_match_glob(rel, str(p)) for p in paths):
             continue
         rid = str(entry.get("id") or Path(comp).stem)
         msg = str(entry.get("message") or f"Reuse {comp}")
@@ -157,12 +172,101 @@ def _find_ast_grep() -> Path | None:
     return Path(found) if found else None
 
 
-def _record_hook_metric(project: str, passed: bool, errors_count: int, duration_s: float) -> None:
-    """Append one stdlib-only hook telemetry line to metrics.jsonl (fail-open)."""
+def _find_ruff() -> Path | None:
+    env_bin = os.environ.get("RUFF_BIN", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return Path(env_bin)
+    exe = "ruff.exe" if sys.platform == "win32" else "ruff"
+    candidates = [
+        Path.home() / ".local" / "bin" / exe,
+        Path(sys.executable).parent / "Scripts" / exe,
+        Path(sys.executable).parent / exe,
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    found = shutil.which(exe) or shutil.which("ruff")
+    return Path(found) if found else None
+
+
+def _check_ruff_file(target: Path, cwd: Path) -> list[str]:
+    """Run single-file ruff critical check (E9/F63/F7/F82) with strict timeout (fail-open)."""
+    if target.suffix.lower() != ".py":
+        return []
+    ruff = _find_ruff()
+    if ruff is None:
+        return []
+    try:
+        res = subprocess.run(
+            [str(ruff), "check", "--select", "E9,F63,F7,F82", "--output-format", "json", "--no-fix", str(target)],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=1.5,
+        )
+        raw = res.stdout.strip()
+        items = json.loads(raw) if raw.startswith("[") else []
+    except Exception:
+        return []
+    hits: list[str] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        code = it.get("code")
+        loc = it.get("location")
+        if not code or not isinstance(loc, dict):
+            continue
+        ln = int(loc.get("row", 0) or 0)
+        msg = str(it.get("message") or "").strip().splitlines()[0] if it.get("message") else ""
+        hits.append(f"[ruff:{code}] {target.name}:{ln} -> {msg}")
+        if len(hits) >= MAX_FINDINGS:
+            break
+    return hits
+
+
+def _resolve_hook_metrics_path(anchor_dir: Path | None = None) -> Path:
+    env_path = os.environ.get("GATEKIT_METRICS_PATH", "").strip()
+    if env_path:
+        return Path(env_path).expanduser()
+    env_dir = os.environ.get("GATEKIT_METRICS_DIR", "").strip()
+    shard_dir: Path | None = Path(env_dir).expanduser() if env_dir else None
+    if shard_dir is None and anchor_dir is not None:
+        cur = anchor_dir
+        for _ in range(10):
+            cand = cur / ".agents" / "gatekit" / "telemetry"
+            if cand.is_dir():
+                shard_dir = cand
+                break
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+    if shard_dir is not None:
+        host = re.sub(r"[^a-z0-9]+", "_", socket.gethostname().lower()).strip("_") or "node"
+        if sys.platform == "win32":
+            os_tag = "win"
+        elif sys.platform == "darwin":
+            os_tag = "mac"
+        elif "microsoft" in platform.release().lower():
+            os_tag = "wsl"
+        else:
+            os_tag = "linux"
+        return shard_dir / f"metrics_{host}_{os_tag}.jsonl"
+    return Path.home() / ".gemini" / "gatekit" / "metrics.jsonl"
+
+
+def _record_hook_metric(
+    project: str,
+    passed: bool,
+    errors_count: int,
+    duration_s: float,
+    anchor_dir: Path | None = None,
+) -> None:
+    """Append one stdlib-only hook telemetry line to sharded or local metrics.jsonl (fail-open)."""
     if os.environ.get("GATEKIT_DISABLE_METRICS", "").strip() in {"1", "true", "yes"}:
         return
-    env_path = os.environ.get("GATEKIT_METRICS_PATH", "").strip()
-    target = Path(env_path).expanduser() if env_path else (Path.home() / ".gemini" / "gatekit" / "metrics.jsonl")
+    target = _resolve_hook_metrics_path(anchor_dir)
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "command": "hook",
@@ -183,47 +287,83 @@ def _record_hook_metric(project: str, passed: bool, errors_count: int, duration_
         pass
 
 
+def _project_name_from_manifest(manifest_path: Path | None, fallback: str) -> str:
+    if manifest_path is None:
+        return fallback
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        name = str((data.get("project") or {}).get("name") or "").strip()
+        return name or fallback
+    except Exception:
+        return fallback
+
+
 def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
     target = _extract_edited_path(payload)
     if target is None or not target.is_file() or target.suffix.lower() not in CODE_SUFFIXES:
         return {}
     resolved = target.resolve()
-    errs: list[str] = []
-
+    manifest_path = _find_upward(resolved, "gate_manifest.json")
     cfg = _find_sgconfig(resolved)
+    if cfg is None and manifest_path is None:
+        return {}
+
+    root_dir = manifest_path.parent if manifest_path is not None else cfg.parent
+    project_name = _project_name_from_manifest(manifest_path, root_dir.name)
+    errs: list[str] = []
+    ran_any = False
+    t0 = time.perf_counter()
+
     sg = _find_ast_grep() if cfg is not None else None
     if cfg is not None and sg is not None:
-        t0 = time.perf_counter()
-        res = subprocess.run(
-            [str(sg), "scan", "-c", str(cfg), "--json=compact", str(resolved)],
-            cwd=str(cfg.parent),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=2.0,
-        )
-        dt = time.perf_counter() - t0
-        items = json.loads(res.stdout) if res.stdout.strip().startswith("[") else []
-        for it in items:
-            if str(it.get("severity", "error")).lower() != "error":
-                continue
-            ln = int(it.get("range", {}).get("start", {}).get("line", 0)) + 1
-            rule_id = str(it.get("ruleId") or "rule")
-            msg = str(it.get("message") or "").strip().splitlines()[0] if it.get("message") else ""
-            errs.append(f"[{rule_id}] {target.name}:{ln} -> {msg}")
-            if len(errs) >= MAX_FINDINGS:
-                break
-        _record_hook_metric(cfg.parent.name, passed=(len(errs) == 0), errors_count=len(errs), duration_s=dt)
+        ran_any = True
+        try:
+            res = subprocess.run(
+                [str(sg), "scan", "-c", str(cfg), "--json=compact", str(resolved)],
+                cwd=str(cfg.parent),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=2.0,
+            )
+            items = json.loads(res.stdout) if res.stdout.strip().startswith("[") else []
+            for it in items:
+                if str(it.get("severity", "error")).lower() != "error":
+                    continue
+                ln = int(it.get("range", {}).get("start", {}).get("line", 0)) + 1
+                rule_id = str(it.get("ruleId") or "rule")
+                msg = str(it.get("message") or "").strip().splitlines()[0] if it.get("message") else ""
+                errs.append(f"[{rule_id}] {target.name}:{ln} -> {msg}")
+                if len(errs) >= MAX_FINDINGS:
+                    break
+        except Exception:
+            pass
 
-    if len(errs) < MAX_FINDINGS:
+    if manifest_path is not None and len(errs) < MAX_FINDINGS:
+        ran_any = True
         for hit in _check_shared_registry(resolved):
             errs.append(hit)
             if len(errs) >= MAX_FINDINGS:
                 break
 
-    if cfg is None and not errs:
-        return {}
+    if resolved.suffix.lower() == ".py" and len(errs) < MAX_FINDINGS:
+        ruff_hits = _check_ruff_file(resolved, root_dir)
+        if ruff_hits:
+            ran_any = True
+            for hit in ruff_hits:
+                errs.append(hit)
+                if len(errs) >= MAX_FINDINGS:
+                    break
+
+    if ran_any:
+        _record_hook_metric(
+            project_name,
+            passed=(len(errs) == 0),
+            errors_count=len(errs),
+            duration_s=time.perf_counter() - t0,
+            anchor_dir=root_dir,
+        )
 
     state_path = _session_state_path(payload)
     state = _read_json_safe(state_path)

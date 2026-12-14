@@ -102,3 +102,60 @@ def test_hook_installer_symmetric_install_and_uninstall(tmp_path: Path, capsys):
     assert not plugin_dir.exists()
     cfg_final = json.loads((cfg_dir / "config.json").read_text(encoding="utf-8"))
     assert PLUGIN_NAME not in cfg_final["plugins"]
+
+
+def test_hook_shared_registry_and_single_file_ruff_with_sharded_telemetry(tmp_path: Path, monkeypatch):
+    from gatekit.hooks import ast_guard_hook
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    monkeypatch.delenv("GATEKIT_METRICS_PATH", raising=False)
+    monkeypatch.delenv("GATEKIT_METRICS_DIR", raising=False)
+
+    telemetry_dir = tmp_path / ".agents" / "gatekit" / "telemetry"
+    telemetry_dir.mkdir(parents=True)
+    proj = tmp_path / "demo_repo"
+    (proj / "src").mkdir(parents=True)
+    (proj / "gate_manifest.json").write_text(
+        json.dumps({
+            "project": {"name": "demo-proj"},
+            "shared_registry": [{
+                "id": "no-utcnow",
+                "component": "datetime.now(timezone.utc)",
+                "paths": ["src/**/*.py"],
+                "forbid_patterns": ["datetime\\.utcnow\\s*\\("],
+                "message": "Use timezone-aware UTC",
+            }],
+        }),
+        encoding="utf-8",
+    )
+    bad_py = proj / "src" / "app.py"
+    bad_py.write_text("from datetime import datetime\nx = datetime.utcnow()\ny = undefined_var + 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(ast_guard_hook, "_find_ruff", lambda: Path("/usr/bin/ruff"))
+    monkeypatch.setattr(
+        ast_guard_hook.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(
+            a[0], 1,
+            stdout=json.dumps([{"code": "F821", "message": "Undefined name `undefined_var`", "location": {"row": 3, "column": 5}}]),
+            stderr="",
+        ),
+    )
+
+    conv_id = f"hook-723-{tmp_path.name}"
+    ast_guard_hook.handle_post_tool({
+        "conversationId": conv_id,
+        "toolCall": {"name": "edit_file", "arguments": {"Path": str(bad_py)}},
+    })
+    out = ast_guard_hook.handle_pre_invocation({"conversationId": conv_id})
+    msg = (out.get("injectSteps") or [{}])[0].get("ephemeralMessage", "")
+    assert "[no-utcnow]" in msg
+    assert "[ruff:F821]" in msg
+
+    shards = list(telemetry_dir.glob("metrics_*.jsonl"))
+    assert len(shards) == 1
+    row = json.loads(shards[0].read_text(encoding="utf-8").splitlines()[-1])
+    assert row["command"] == "hook"
+    assert row["project"] == "demo-proj"
+    assert row["passed"] is False
+    assert row["gates_failed"] == 2
