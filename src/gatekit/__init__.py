@@ -72,6 +72,7 @@ from .scheduler import (
     recommended_pytest_workers,
     run_gates_parallel,
 )
+from .telemetry_digest import record_schedule_metric
 from .stamp import (
     DEFAULT_SUMMARY_PATH,
     StampVerificationResult,
@@ -190,4 +191,5 @@ __all__ = [
     "DoctorCheck",
     "DoctorReport",
     "run_doctor",
+    "record_schedule_metric",
 ]

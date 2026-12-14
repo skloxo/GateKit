@@ -210,3 +210,51 @@ def test_digest_low_smoothness_prefers_explicit_smoothness_over_legacy_friction(
     assert "mixed" not in low_targets
     assert "legacy_low" in low_targets
     assert "explicit_low" in low_targets
+
+
+def test_record_schedule_metric_emits_gate_durations_and_failures(tmp_path, monkeypatch):
+    from gatekit.gate_runner import GateResult
+    from gatekit.scheduler import ScheduleResult
+    from gatekit.telemetry_digest import record_schedule_metric, resolve_failures_path
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+    sched = ScheduleResult(
+        all_passed=False,
+        results=[
+            GateResult(id="ruff", name="Ruff", tier="static", passed=True, duration_s=0.42),
+            GateResult(id="pytest", name="Pytest", tier="heavy", passed=False, duration_s=12.5, stderr="assert 1 == 2"),
+            GateResult(id="e2e", name="E2E", tier="e2e", passed=True, skipped=True, skip_reason="optional"),
+        ],
+        total_duration_s=12.92,
+    )
+    written = record_schedule_metric(sched, project="demo", mode="full", metrics_path=mpath)
+    assert written == mpath
+    rec = json.loads(mpath.read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["gate_durations"] == {"ruff": 0.42, "pytest": 12.5}
+    assert rec["failed_gates"] == ["pytest"]
+    assert rec["skipped_gates"] == ["e2e"]
+    assert rec["static_duration_s"] == 0.42
+    assert rec["heavy_duration_s"] == 12.5
+
+    fpath = resolve_failures_path(mpath)
+    assert fpath.exists()
+    fail_rows = [json.loads(line) for line in fpath.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(fail_rows) == 1
+    assert fail_rows[0]["gate"] == "pytest"
+
+
+def test_digest_filtered_runs_do_not_auto_clear_low_pass_rate():
+    rows = [
+        {"ts": "2026-12-14T08:00:00+00:00", "command": "verify", "project": "p1", "mode": "full", "passed": False},
+        {"ts": "2026-12-14T08:01:00+00:00", "command": "verify", "project": "p1", "mode": "full", "passed": False},
+        {"ts": "2026-12-14T08:02:00+00:00", "command": "verify", "project": "p1", "mode": "full", "passed": True},
+        {"ts": "2026-12-14T08:03:00+00:00", "command": "verify", "project": "p1", "mode": "static_only", "passed": True},
+        {"ts": "2026-12-14T08:04:00+00:00", "command": "verify", "project": "p1", "mode": "only", "passed": True},
+    ]
+    d1 = compute_digest(rows)
+    assert any(a["project"] == "p1" and a["type"] == "low_pass_rate" for a in d1["for_projects"])
+
+    rows.append({"ts": "2026-12-14T08:05:00+00:00", "command": "verify", "project": "p1", "mode": "full", "passed": True})
+    d2 = compute_digest(rows)
+    assert not any(a["project"] == "p1" and a["type"] == "low_pass_rate" for a in d2["for_projects"])

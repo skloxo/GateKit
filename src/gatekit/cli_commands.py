@@ -18,6 +18,7 @@ from .telemetry_digest import (
     format_digest_text,
     record_advise_signals,
     record_failure_event,
+    record_schedule_metric,
 )
 from .diff_classifier import (
     classify_repo,
@@ -151,37 +152,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         except Exception as exc:
             print(f"[WARN] Could not write QA stamp: {exc}", file=sys.stderr)
 
-    static_dur = max((r.duration_s for r in sched.results if r.tier == "static" and not r.skipped), default=0.0)
-    heavy_dur = max((r.duration_s for r in sched.results if r.tier == "heavy" and not r.skipped), default=0.0)
     skipped_n = len(sched.skipped_gates())
     failed_n = len(sched.failed_gates())
-    failed_ids = [r.id for r in sched.failed_gates()]
-    skipped_ids = [r.id for r in sched.skipped_gates()]
-    gate_durs = {r.id: r.duration_s for r in sched.results if not r.skipped}
-    record_metric(
-        command="verify",
-        project=proj["name"],
-        mode=mode,
-        passed=sched.all_passed,
-        duration_s=sched.total_duration_s,
-        static_duration_s=static_dur,
-        heavy_duration_s=heavy_dur,
-        gates_total=len(sched.results),
-        gates_passed=len(sched.results) - failed_n - skipped_n,
-        gates_failed=failed_n,
-        gates_skipped=skipped_n,
-        failed_gates=failed_ids,
-        skipped_gates=skipped_ids,
-        gate_durations=gate_durs or None,
-    )
-    for fr in sched.failed_gates():
-        record_failure_event(
-            project=proj["name"],
-            command="verify",
-            gate_id=fr.id,
-            message=fr.message,
-            snippet=(fr.stderr or fr.stdout or ""),
-        )
+    record_schedule_metric(sched, project=proj["name"], mode=mode, command="verify")
 
     if args.json:
         payload = {

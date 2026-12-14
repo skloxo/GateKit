@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from .builtin_gates import DEFAULT_SECRET_PATTERNS
-from .metrics import _locked_append_handle, _percentile, extract_feedback_smoothness, resolve_metrics_path
+from .metrics import (
+    _locked_append_handle,
+    _percentile,
+    extract_feedback_smoothness,
+    record_metric,
+    resolve_metrics_path,
+)
 
 _RULE_TAG_RE = re.compile(r"^\[([A-Za-z0-9_.:-]+)\]")
 _MAX_SNIPPET_CHARS = 500
@@ -46,6 +52,58 @@ def resolve_failures_path(metrics_path: str | Path | None = None) -> Path:
     if mpath.name.startswith("metrics_"):
         return mpath.with_name(mpath.name.replace("metrics_", "failures_", 1))
     return mpath.with_name("failures.jsonl")
+
+
+def _is_filtered_mode(mode: Any) -> bool:
+    m = str(mode or "").strip()
+    return m in {"only", "static_only"} or m.endswith(":static_only")
+
+
+def record_schedule_metric(
+    sched: Any,
+    *,
+    project: str,
+    mode: str,
+    command: str = "verify",
+    record_failures: bool = True,
+    metrics_path: str | Path | None = None,
+) -> Path | None:
+    """Record complete verify telemetry (including per-gate durations & failure ring log) from a ScheduleResult."""
+    results = list(getattr(sched, "results", []) or [])
+    static_durs = [r.duration_s for r in results if r.tier == "static" and not r.skipped]
+    heavy_durs = [r.duration_s for r in results if r.tier == "heavy" and not r.skipped]
+    failed_list = list(sched.failed_gates())
+    skipped_list = list(sched.skipped_gates())
+    failed_n, skipped_n = len(failed_list), len(skipped_list)
+    gate_durs = {r.id: r.duration_s for r in results if not r.skipped}
+    rec = record_metric(
+        command=command,
+        project=project,
+        mode=mode,
+        passed=bool(sched.all_passed),
+        duration_s=float(sched.total_duration_s),
+        static_duration_s=max(static_durs) if static_durs else 0.0,
+        heavy_duration_s=max(heavy_durs) if heavy_durs else 0.0,
+        gates_total=len(results),
+        gates_passed=len(results) - failed_n - skipped_n,
+        gates_failed=failed_n,
+        gates_skipped=skipped_n,
+        failed_gates=[r.id for r in failed_list],
+        skipped_gates=[r.id for r in skipped_list],
+        gate_durations=gate_durs or None,
+        metrics_path=metrics_path,
+    )
+    if record_failures:
+        for fr in failed_list:
+            record_failure_event(
+                project=project,
+                command=command,
+                gate_id=fr.id,
+                message=fr.message,
+                snippet=(fr.stderr or fr.stdout or ""),
+                metrics_path=metrics_path,
+            )
+    return rec
 
 
 def record_failure_event(
@@ -300,7 +358,8 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                             f"P50={item['p50_s']:.1f}s (candidate to narrow or make optional)."
                         ),
                     })
-        window = ordered[-10:]
+        pass_rows = [r for r in ordered if not _is_filtered_mode(r.get("mode"))]
+        window = pass_rows[-10:]
         total = len(window)
         passed = sum(1 for r in window if r.get("passed") is True)
         recovered = len(window) >= 2 and all(r.get("passed") is True for r in window[-2:])
