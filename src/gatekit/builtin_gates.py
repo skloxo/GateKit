@@ -326,6 +326,21 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "smoke_roundtrip":
+        from .smoke_roundtrip import run_smoke_roundtrip
+
+        return lambda ctx: run_smoke_roundtrip(
+            ctx.repo_root,
+            smoke_cmd=list(cfg["smoke_cmd"]),
+            setup_cmd=list(cfg["setup_cmd"]) if cfg.get("setup_cmd") else None,
+            server_cmd=list(cfg["server_cmd"]) if cfg.get("server_cmd") else None,
+            health_url=cfg.get("health_url"),
+            teardown_cmd=list(cfg["teardown_cmd"]) if cfg.get("teardown_cmd") else None,
+            cwd=str(cfg.get("cwd", ".")),
+            startup_timeout_s=float(cfg.get("startup_timeout_s", 15.0)),
+            timeout_s=float(cfg.get("timeout_s", 60.0)),
+        )
+
     if builtin == "tbls":
         from .tbls_gate import run_tbls_gate
 

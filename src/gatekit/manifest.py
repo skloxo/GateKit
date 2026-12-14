@@ -13,7 +13,10 @@ SUPPORTED_STACKS = frozenset(
 )
 SUPPORTED_TIERS = frozenset({"static", "heavy", "e2e", "perf"})
 SUPPORTED_BUILTINS = frozenset(
-    {"code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract", "tbls"}
+    {
+        "code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl",
+        "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip",
+    }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
     "i18n_parity": ("primary_file", "secondary_file"),
@@ -163,6 +166,10 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 val = config_raw.get(req_key)
                 if not isinstance(val, str) or not val.strip():
                     raise ManifestError(f"gates[{idx}].config.{req_key} must be a non-empty string")
+            if builtin == "smoke_roundtrip":
+                scmd = config_raw.get("smoke_cmd")
+                if not isinstance(scmd, list) or not scmd or not all(isinstance(x, str) and x for x in scmd):
+                    raise ManifestError(f"gates[{idx}].config.smoke_cmd must be a non-empty list of strings")
             config = dict(config_raw)
             default_tier = "static"
 
