@@ -404,4 +404,14 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "version_ssot":
+        from .version_ssot_gate import run_version_ssot_gate
+
+        return lambda ctx: run_version_ssot_gate(
+            ctx.repo_root,
+            source_file=cfg.get("source_file"),
+            source_field=cfg.get("source_field"),
+            targets=cfg.get("targets"),
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

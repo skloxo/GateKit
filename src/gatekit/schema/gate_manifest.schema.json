@@ -110,7 +110,8 @@
               "ast_grep",
               "shacl",
               "knip",
-              "jscpd"
+              "jscpd",
+              "version_ssot"
             ],
             "description": "Built-in GateKit static/audit gate name (mutually exclusive with cmd)."
           },
