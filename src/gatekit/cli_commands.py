@@ -146,6 +146,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     failed_n = len(sched.failed_gates())
     failed_ids = [r.id for r in sched.failed_gates()]
     skipped_ids = [r.id for r in sched.skipped_gates()]
+    gate_durs = {r.id: r.duration_s for r in sched.results if not r.skipped}
     record_metric(
         command="verify",
         project=proj["name"],
@@ -160,6 +161,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         gates_skipped=skipped_n,
         failed_gates=failed_ids,
         skipped_gates=skipped_ids,
+        gate_durations=gate_durs or None,
     )
     for fr in sched.failed_gates():
         record_failure_event(
@@ -332,6 +334,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         gates_skipped=au_skipped,
         failed_gates=[r.gate for r in results if not r.passed and not r.skipped],
         skipped_gates=[r.gate for r in results if r.skipped],
+        gate_durations={r.gate: r.duration_s for r in results if not r.skipped} or None,
         rule_hits=au_rule_hits or None,
     )
     if args.json:

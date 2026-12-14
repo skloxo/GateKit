@@ -179,6 +179,7 @@ def record_metric(
     gates_skipped: int = 0,
     failed_gates: list[str] | None = None,
     skipped_gates: list[str] | None = None,
+    gate_durations: dict[str, float] | None = None,
     rule_hits: dict[str, int] | None = None,
     metrics_path: str | Path | None = None,
 ) -> Path | None:
@@ -206,6 +207,10 @@ def record_metric(
         entry["failed_gates"] = [str(g) for g in failed_gates[:20]]
     if skipped_gates:
         entry["skipped_gates"] = [str(g) for g in skipped_gates[:20]]
+    if gate_durations:
+        entry["gate_durations"] = {
+            str(k): round(float(v), 3) for k, v in list(gate_durations.items())[:40]
+        }
     if rule_hits:
         entry["rule_hits"] = {str(k): int(v) for k, v in list(rule_hits.items())[:30]}
     try:

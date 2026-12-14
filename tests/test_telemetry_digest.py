@@ -10,6 +10,7 @@ from gatekit.metrics import load_metrics, record_feedback, record_metric
 from gatekit.telemetry_digest import (
     compute_digest,
     extract_rule_hits,
+    format_digest_text,
     record_advise_signals,
     record_failure_event,
     redact_snippet,
@@ -143,3 +144,40 @@ def test_digest_low_pass_rate_auto_clears_on_recovery_and_uses_recent_window():
     digest = compute_digest(rows)
     low_projs = {a["project"] for a in digest["for_projects"] if a["type"] == "low_pass_rate"}
     assert low_projs == {"flaky"}
+
+
+def test_digest_gate_durations_yield_and_zombie_gate(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    mpath = tmp_path / "metrics.jsonl"
+
+    # 10 runs: pytest fails twice in a row then passes (1 effective catch), slow_lint runs 10x @ 20s with 0 fails (zombie)
+    for i in range(10):
+        py_failed = i in (2, 3)
+        record_metric(
+            command="verify",
+            project="proj_z",
+            passed=not py_failed,
+            duration_s=95.0,
+            heavy_duration_s=75.0,
+            failed_gates=["pytest"] if py_failed else None,
+            gate_durations={"pytest": 75.0, "slow_lint": 20.0, "ruff": 0.2},
+            metrics_path=mpath,
+        )
+
+    digest = compute_digest(load_metrics(mpath))
+    profiles = {p["gate"]: p for p in digest["gate_profiles"]["proj_z"]}
+    assert profiles["pytest"]["p50_s"] == 75.0
+    assert profiles["pytest"]["fails"] == 2
+    assert profiles["pytest"]["catches"] == 1
+    assert profiles["pytest"]["yield_rate"] == 0.1
+    assert digest["slowest_gates"][0]["gate"] == "pytest"
+
+    zombies = [a for a in digest["for_projects"] if a["type"] == "zombie_gate"]
+    assert len(zombies) == 1 and zombies[0]["gate"] == "slow_lint"
+
+    slow_alerts = [a for a in digest["for_projects"] if a["type"] == "slow_heavy"]
+    assert slow_alerts and "slowest: pytest=75.0s" in slow_alerts[0]["message"]
+
+    text = format_digest_text(digest)
+    assert "Slowest Gates (P50):" in text
+    assert "proj_z:pytest=75.0s(catches=1/10)" in text

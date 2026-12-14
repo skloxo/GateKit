@@ -130,6 +130,51 @@ def _normalize_migrate_key(target: str) -> str:
     return low
 
 
+def _summarize_gate_profiles(ordered: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Compute per-gate P50 duration, fail count, and FAIL->PASS effective catch yield."""
+    durations: dict[str, list[float]] = {}
+    runs: Counter[str] = Counter()
+    fails: Counter[str] = Counter()
+    catches: Counter[str] = Counter()
+    pending_fail: dict[str, bool] = {}
+
+    for row in ordered:
+        gd = row.get("gate_durations")
+        gd_map = gd if isinstance(gd, dict) else {}
+        failed_set = {str(g) for g in (row.get("failed_gates") or [])}
+        ran_set = {str(k) for k in gd_map.keys()} | failed_set
+        for gid, dur in gd_map.items():
+            try:
+                durations.setdefault(str(gid), []).append(float(dur))
+            except (TypeError, ValueError):
+                continue
+        for gid in ran_set:
+            runs[gid] += 1
+            if gid in failed_set:
+                fails[gid] += 1
+                pending_fail[gid] = True
+            elif pending_fail.get(gid):
+                catches[gid] += 1
+                pending_fail[gid] = False
+
+    profiles: list[dict[str, Any]] = []
+    for gid in runs:
+        durs = durations.get(gid, [])
+        p50 = _percentile(durs, 50) if durs else 0.0
+        n_runs = runs[gid]
+        n_catches = catches[gid]
+        profiles.append({
+            "gate": gid,
+            "runs": n_runs,
+            "fails": fails[gid],
+            "catches": n_catches,
+            "yield_rate": round(n_catches / n_runs, 4) if n_runs else 0.0,
+            "p50_s": p50,
+        })
+    profiles.sort(key=lambda item: (-item["p50_s"], -item["fails"], item["gate"]))
+    return profiles
+
+
 def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute high-signal threshold alerts for GateKit evolution and target project health."""
     for_gatekit: list[dict[str, Any]] = []
@@ -218,9 +263,27 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                     "message": f"Project `{proj}` recent smoothness score is low ({recent_s:.2f}/5, 5=best).",
                 })
 
-    # 4. Target project health: pass rate (recent window + auto-clear on recovery), slow heavy_p50, latency regression
+    # 4. Target project health: pass rate (recent window + auto-clear on recovery), slow heavy_p50, latency regression, gate profiles
+    gate_profiles: dict[str, list[dict[str, Any]]] = {}
+    slowest_all: list[dict[str, Any]] = []
     for proj, rows in sorted(by_proj_runs.items()):
         ordered = sorted(rows, key=lambda r: str(r.get("ts") or ""))
+        profiles = _summarize_gate_profiles(ordered)
+        if profiles:
+            gate_profiles[proj] = profiles[:3]
+            for item in profiles:
+                if item["p50_s"] > 0:
+                    slowest_all.append({"project": proj, **item})
+                if item["runs"] >= 10 and item["fails"] == 0 and item["p50_s"] >= 15.0:
+                    for_projects.append({
+                        "type": "zombie_gate",
+                        "project": proj,
+                        "gate": item["gate"],
+                        "message": (
+                            f"Gate `{item['gate']}` ran {item['runs']}x with 0 catches and "
+                            f"P50={item['p50_s']:.1f}s (candidate to narrow or make optional)."
+                        ),
+                    })
         window = ordered[-10:]
         total = len(window)
         passed = sum(1 for r in window if r.get("passed") is True)
@@ -235,10 +298,12 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
         if heavies:
             p50 = _percentile(heavies, 50)
             if p50 > 60.0:
+                culprits = [f"{g['gate']}={g['p50_s']:.1f}s" for g in profiles[:2] if g["p50_s"] >= 5.0]
+                hint = f" (slowest: {', '.join(culprits)})" if culprits else ""
                 for_projects.append({
                     "type": "slow_heavy",
                     "project": proj,
-                    "message": f"Heavy gate P50 is {p50:.1f}s (>60s); consider xdist/parallelism.",
+                    "message": f"Heavy gate P50 is {p50:.1f}s (>60s){hint}; consider xdist/parallelism.",
                 })
             if len(heavies) >= 6:
                 base_p50 = _percentile(heavies[:-5], 50)
@@ -250,12 +315,15 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                         "message": f"Heavy gate P50 regressed {base_p50:.1f}s -> {rec_p50:.1f}s (>+50%).",
                     })
 
+    slowest_all.sort(key=lambda item: (-item["p50_s"], item["project"], item["gate"]))
     return {
         "for_gatekit": for_gatekit,
         "for_projects": for_projects,
         "top_failed_gates": fail_counts.most_common(5),
         "top_skipped_gates": skip_counts.most_common(5),
         "top_rule_hits": rule_hits.most_common(10),
+        "slowest_gates": slowest_all[:5],
+        "gate_profiles": gate_profiles,
     }
 
 
@@ -283,4 +351,10 @@ def format_digest_text(digest: dict[str, Any]) -> str:
     if digest.get("top_rule_hits"):
         rh = ", ".join(f"{k}={v}" for k, v in digest["top_rule_hits"])
         lines.append(f"Top Rule Hits: {rh}")
+    if digest.get("slowest_gates"):
+        sg_items = [
+            f"{g['project']}:{g['gate']}={g['p50_s']:.1f}s(catches={g['catches']}/{g['runs']})"
+            for g in digest["slowest_gates"][:3]
+        ]
+        lines.append(f"Slowest Gates (P50): {', '.join(sg_items)}")
     return "\n".join(lines)
