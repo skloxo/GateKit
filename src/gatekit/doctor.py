@@ -101,18 +101,19 @@ def run_doctor(
     ))
 
     interp_bin = Path(sys.executable).resolve().parent
+    interp_scripts = (interp_bin / "Scripts").resolve() if sys.platform == "win32" else interp_bin
     user_bin = Path(site.getuserbase()) / ("Scripts" if sys.platform == "win32" else "bin")
     which_gk = shutil.which("gatekit")
     if not which_gk:
         checks.append(DoctorCheck(
             name="gatekit-path",
             status="warn",
-            detail=f"not on PATH; add {interp_bin} or {user_bin} to PATH",
+            detail=f"not on PATH; add {interp_scripts} or {user_bin} to PATH",
         ))
     else:
         which_dir = Path(which_gk).resolve().parent
         user_bin_resolved = user_bin.resolve() if user_bin.exists() else user_bin
-        if which_dir in {interp_bin, user_bin_resolved}:
+        if which_dir in {interp_bin, interp_scripts, user_bin_resolved}:
             checks.append(DoctorCheck(
                 name="gatekit-path",
                 status="ok",
@@ -123,7 +124,7 @@ def run_doctor(
             checks.append(DoctorCheck(
                 name="gatekit-path",
                 status="warn",
-                detail=f"PATH resolves to {which_dir}, expected {interp_bin}",
+                detail=f"PATH resolves to {which_dir}, expected {interp_scripts}",
                 path=which_gk,
             ))
 

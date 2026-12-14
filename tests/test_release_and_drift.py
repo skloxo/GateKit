@@ -227,3 +227,21 @@ def test_doctor_checks_path_metadata_drift_and_runtime_perf(tmp_path: Path, monk
     assert by_name["dist-metadata"].status == "warn"
     assert "metadata=0.0.1 != source=9.9.9" in by_name["dist-metadata"].detail
     assert by_name["runtime-perf"].status == "ok"
+
+
+def test_doctor_accepts_windows_scripts_dir_on_path(tmp_path: Path, monkeypatch):
+    py_dir = tmp_path / "Python311"
+    scripts_dir = py_dir / "Scripts"
+    scripts_dir.mkdir(parents=True)
+    fake_py = py_dir / "python.exe"
+    fake_gk = scripts_dir / "gatekit.exe"
+    fake_py.write_text("", encoding="utf-8")
+    fake_gk.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr("gatekit.doctor.sys.platform", "win32")
+    monkeypatch.setattr("gatekit.doctor.sys.executable", str(fake_py))
+    monkeypatch.setattr("gatekit.doctor.shutil.which", lambda name: str(fake_gk) if name == "gatekit" else None)
+
+    rep = run_doctor(tmp_path)
+    by_name = {c.name: c for c in rep.checks}
+    assert by_name["gatekit-path"].status == "ok"
