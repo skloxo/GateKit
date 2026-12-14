@@ -283,6 +283,22 @@ def run_doctor(
             detail="not installed (vulture gate will SKIP unless --strict)",
         ))
 
+    # 8c. ruff (optional fast Python static syntax/F821 gate)
+    r_bin = find_tool_binary("ruff", "ruff", "RUFF_BIN")
+    if r_bin:
+        checks.append(DoctorCheck(
+            name="ruff",
+            status="ok",
+            detail=_probe_version([str(r_bin), "--version"]),
+            path=str(r_bin),
+        ))
+    else:
+        checks.append(DoctorCheck(
+            name="ruff",
+            status="warn",
+            detail="not installed (ruff gate will SKIP unless --strict)",
+        ))
+
     # 8c. tbls (optional DB schema & FK lint)
     tbls_bin = find_tool_binary("tbls", "tbls", "TBLS_BIN")
     if tbls_bin:

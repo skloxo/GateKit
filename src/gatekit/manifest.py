@@ -15,7 +15,7 @@ SUPPORTED_TIERS = frozenset({"static", "heavy", "e2e", "perf"})
 SUPPORTED_BUILTINS = frozenset(
     {
         "code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl",
-        "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip",
+        "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip", "ruff",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {

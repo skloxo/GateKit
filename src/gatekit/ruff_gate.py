@@ -1,0 +1,102 @@
+"""Generic Ruff Python static syntax & undefined-name gate."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+DEFAULT_RUFF_SELECT = ("E9", "F821", "F401")
+
+
+def _find_ruff_cmd() -> list[str] | None:
+    from .audit_gates import find_tool_binary
+
+    rbin = find_tool_binary("ruff", "ruff", "RUFF_BIN")
+    if rbin:
+        return [str(rbin)]
+    if importlib.util.find_spec("ruff") is not None:
+        return [sys.executable, "-m", "ruff"]
+    return None
+
+
+def run_ruff_gate(
+    project_root: Path,
+    *,
+    targets: list[str] | None = None,
+    select: list[str] | None = None,
+    ignore: list[str] | None = None,
+    config_file: str | None = None,
+    strict: bool = False,
+) -> Any:
+    """Run Ruff check (default: E9/F821/F401) and return AuditGateResult."""
+    from .audit_gates import AuditGateResult
+
+    t0 = time.perf_counter()
+    cmd_base = _find_ruff_cmd()
+    if cmd_base is None:
+        return AuditGateResult(
+            gate="ruff",
+            passed=not strict,
+            errors=1 if strict else 0,
+            skipped=not strict,
+            skip_reason="" if strict else "ruff not installed",
+            summary="missing ruff binary" if strict else "",
+        )
+
+    root = Path(project_root).resolve()
+    scan_dirs = [root / t for t in targets if (root / t).exists()] if targets else [
+        root / d for d in ("backend", "src", "app") if (root / d).is_dir() and any((root / d).rglob("*.py"))
+    ]
+    if not scan_dirs:
+        if any(root.glob("*.py")):
+            scan_dirs = [root]
+        else:
+            return AuditGateResult(
+                gate="ruff",
+                passed=not strict,
+                errors=1 if strict else 0,
+                skipped=not strict,
+                skip_reason="" if strict else "no Python targets",
+                summary="no Python targets" if strict else "",
+            )
+
+    rules = list(select) if select else list(DEFAULT_RUFF_SELECT)
+    cmd = [*cmd_base, "check", "--output-format", "json", "--select", ",".join(rules)]
+    if ignore:
+        cmd.extend(["--ignore", ",".join(ignore)])
+    if config_file:
+        cmd.extend(["--config", str(root / config_file)])
+    cmd.extend(str(d) for d in scan_dirs)
+
+    res = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    dt = round(time.perf_counter() - t0, 3)
+    raw = (res.stdout or "").strip()
+    if res.returncode not in (0, 1) and not raw.startswith("["):
+        err = (res.stderr or res.stdout or f"exit={res.returncode}").strip()
+        return AuditGateResult("ruff", False, errors=1, duration_s=dt, summary=f"ruff error (exit={res.returncode})", details=[err[:240]])
+
+    items = json.loads(raw) if raw.startswith("[") else []
+    details: list[str] = []
+    for it in items[:15]:
+        code = it.get("code") or "RUFF"
+        fname = Path(str(it.get("filename") or "")).name
+        loc = it.get("location") or {}
+        ln = loc.get("row", 0)
+        col = loc.get("column", 0)
+        msg = str(it.get("message") or "").strip()
+        details.append(f"[{code}] {fname}:{ln}:{col} -> {msg}")
+
+    ok = res.returncode == 0 and len(items) == 0
+    return AuditGateResult(
+        gate="ruff",
+        passed=ok,
+        errors=0 if ok else max(1, len(items)),
+        duration_s=dt,
+        summary="clean" if ok else f"issues={max(1, len(items))}",
+        details=details,
+    )

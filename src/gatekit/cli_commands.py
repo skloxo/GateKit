@@ -272,6 +272,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         include_knip=bool(args.knip),
         include_vulture=bool(getattr(args, "vulture", False)),
         include_anti_fake_ui=bool(getattr(args, "anti_fake_ui", False)),
+        include_ruff=bool(getattr(args, "ruff", False)),
         manifest=manifest,
         strict=bool(args.strict),
     )

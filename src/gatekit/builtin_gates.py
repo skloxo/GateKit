@@ -341,6 +341,18 @@ def resolve_builtin_gate(
             timeout_s=float(cfg.get("timeout_s", 60.0)),
         )
 
+    if builtin == "ruff":
+        from .ruff_gate import run_ruff_gate
+
+        return lambda ctx: run_ruff_gate(
+            ctx.repo_root,
+            targets=cfg.get("targets"),
+            select=cfg.get("select"),
+            ignore=cfg.get("ignore"),
+            config_file=cfg.get("config_file"),
+            strict=strict,
+        )
+
     if builtin == "tbls":
         from .tbls_gate import run_tbls_gate
 

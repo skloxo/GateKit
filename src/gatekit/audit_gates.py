@@ -293,9 +293,10 @@ def run_jscpd_gate(
     )
 
 
-AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract", "tbls"})
+AUDIT_BUILTINS = frozenset({"ast_grep", "shacl", "knip", "jscpd", "vulture", "api_contract", "tbls", "ruff"})
 
 from .api_contract import run_api_contract_gate  # noqa: E402
+from .ruff_gate import run_ruff_gate  # noqa: E402
 from .tbls_gate import run_tbls_gate  # noqa: E402
 
 
@@ -390,6 +391,7 @@ def run_project_audits(
     include_knip: bool = False,
     include_vulture: bool = False,
     include_anti_fake_ui: bool = False,
+    include_ruff: bool = False,
     manifest: dict[str, Any] | None = None,
     strict: bool = False,
 ) -> list[AuditGateResult]:
@@ -460,6 +462,17 @@ def run_project_audits(
                         strict=strict,
                     )
                 )
+            elif bname == "ruff":
+                results.append(
+                    run_ruff_gate(
+                        project_root,
+                        targets=cfg.get("targets"),
+                        select=cfg.get("select"),
+                        ignore=cfg.get("ignore"),
+                        config_file=cfg.get("config_file"),
+                        strict=strict,
+                    )
+                )
             elif bname == "tbls":
                 results.append(
                     run_tbls_gate(
@@ -487,6 +500,8 @@ def run_project_audits(
         results.append(run_vulture_gate(project_root, strict=strict))
     if include_anti_fake_ui:
         results.append(run_ast_grep_gate(project_root, preset="anti_fake_ui", strict=strict))
+    if include_ruff and "ruff" not in seen_types:
+        results.append(run_ruff_gate(project_root, strict=strict))
     if manifest and manifest.get("shared_registry"):
         results.append(run_shared_registry_gate(project_root, manifest))
     return results
