@@ -145,6 +145,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable automatic cross-environment (e.g. WSL2->Windows) metrics discovery",
     )
+    p_st.add_argument(
+        "--digest",
+        action="store_true",
+        help="Show actionable threshold alerts (low scores, frequent skips, migrate hotspots, latency regressions)",
+    )
     p_st.add_argument("--json", action="store_true", help="Emit JSON output")
     p_st.set_defaults(func=_cmd_stats)
 

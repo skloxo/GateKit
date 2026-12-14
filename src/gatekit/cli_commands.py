@@ -12,6 +12,13 @@ from typing import Any
 from . import get_version_info
 from .advisor import analyze_project_governance
 from .audit_gates import run_project_audits
+from .telemetry_digest import (
+    compute_digest,
+    extract_rule_hits,
+    format_digest_text,
+    record_advise_signals,
+    record_failure_event,
+)
 from .diff_classifier import classify_repo, select_gates_for_classification
 from .doctor import run_doctor
 from .hook_installer import install_antigravity_hook, uninstall_antigravity_hook
@@ -137,6 +144,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     heavy_dur = max((r.duration_s for r in sched.results if r.tier == "heavy" and not r.skipped), default=0.0)
     skipped_n = len(sched.skipped_gates())
     failed_n = len(sched.failed_gates())
+    failed_ids = [r.id for r in sched.failed_gates()]
+    skipped_ids = [r.id for r in sched.skipped_gates()]
     record_metric(
         command="verify",
         project=proj["name"],
@@ -149,7 +158,17 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         gates_passed=len(sched.results) - failed_n - skipped_n,
         gates_failed=failed_n,
         gates_skipped=skipped_n,
+        failed_gates=failed_ids,
+        skipped_gates=skipped_ids,
     )
+    for fr in sched.failed_gates():
+        record_failure_event(
+            project=proj["name"],
+            command="verify",
+            gate_id=fr.id,
+            message=fr.message,
+            snippet=(fr.stderr or fr.stdout or ""),
+        )
 
     if args.json:
         payload = {
@@ -288,9 +307,22 @@ def _cmd_audit(args: argparse.Namespace) -> int:
     au_skipped = sum(1 for r in results if r.skipped)
     au_failed = sum(1 for r in results if not r.passed and not r.skipped)
     au_total = len(results)
+    au_proj = manifest["project"]["name"] if manifest else repo.name
+    au_rule_hits: dict[str, int] = {}
+    for r in results:
+        for rk, rv in extract_rule_hits(r.details).items():
+            au_rule_hits[rk] = au_rule_hits.get(rk, 0) + rv
+        if not r.passed and not r.skipped:
+            record_failure_event(
+                project=au_proj,
+                command="audit",
+                gate_id=r.gate,
+                message=r.summary,
+                snippet="\n".join(r.details[:5]),
+            )
     record_metric(
         command="audit",
-        project=manifest["project"]["name"] if manifest else repo.name,
+        project=au_proj,
         mode="strict" if args.strict else "default",
         passed=all_ok,
         duration_s=sum(r.duration_s for r in results if not r.skipped),
@@ -298,6 +330,9 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         gates_passed=au_total - au_failed - au_skipped,
         gates_failed=au_failed,
         gates_skipped=au_skipped,
+        failed_gates=[r.gate for r in results if not r.passed and not r.skipped],
+        skipped_gates=[r.gate for r in results if r.skipped],
+        rule_hits=au_rule_hits or None,
     )
     if args.json:
         print(json.dumps({"passed": all_ok, "gates": [r.to_dict() for r in results]}, ensure_ascii=False, indent=2))
@@ -371,6 +406,13 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         extra_metrics_paths=extra,
         auto_discover=auto_disc,
     )
+    if getattr(args, "digest", False):
+        digest = compute_digest(records)
+        if args.json:
+            print(json.dumps(digest, ensure_ascii=False, indent=2))
+        else:
+            print(format_digest_text(digest))
+        return 0
     stats = compute_stats(
         records,
         metrics_path=args.metrics_path,
@@ -418,6 +460,11 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
 
 def _cmd_advise(args: argparse.Namespace) -> int:
     report = analyze_project_governance(args.repo, manifest_path=args.manifest)
+    record_advise_signals(
+        project=report.project,
+        stack=report.stack,
+        items=[i.to_dict() for i in report.items],
+    )
     if args.json:
         print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
     else:

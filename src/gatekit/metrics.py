@@ -177,6 +177,9 @@ def record_metric(
     gates_passed: int = 0,
     gates_failed: int = 0,
     gates_skipped: int = 0,
+    failed_gates: list[str] | None = None,
+    skipped_gates: list[str] | None = None,
+    rule_hits: dict[str, int] | None = None,
     metrics_path: str | Path | None = None,
 ) -> Path | None:
     """Append one anonymized execution record to local JSONL (fail-open)."""
@@ -199,6 +202,12 @@ def record_metric(
         entry["static_duration_s"] = round(float(static_duration_s), 3)
     if heavy_duration_s is not None:
         entry["heavy_duration_s"] = round(float(heavy_duration_s), 3)
+    if failed_gates:
+        entry["failed_gates"] = [str(g) for g in failed_gates[:20]]
+    if skipped_gates:
+        entry["skipped_gates"] = [str(g) for g in skipped_gates[:20]]
+    if rule_hits:
+        entry["rule_hits"] = {str(k): int(v) for k, v in list(rule_hits.items())[:30]}
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with _locked_append_handle(target) as fh:
