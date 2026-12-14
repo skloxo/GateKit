@@ -64,8 +64,9 @@ def test_hook_post_tool_and_pre_invocation_real_ast_grep(tmp_path: Path):
     assert rc2 == 0
     steps = out2.get("injectSteps") or []
     assert len(steps) == 1
-    assert "no-pdb-breakpoint" in steps[0]["ephemeralMessage"]
-    assert "demo.py:2" in steps[0]["ephemeralMessage"]
+    injected = steps[0]["systemMessage"]["systemMessage"]
+    assert "no-pdb-breakpoint" in injected
+    assert "demo.py:2" in injected
 
     # Consumed after injection -> second PreInvocation is silent
     rc3, out3 = _run_hook("pre-invocation", pre_payload)
@@ -83,6 +84,11 @@ def test_hook_installer_symmetric_install_and_uninstall(tmp_path: Path, capsys):
     plugin_dir = cfg_dir / "plugins" / PLUGIN_NAME
     assert (plugin_dir / "plugin.json").is_file()
     assert (plugin_dir / "hooks.json").is_file()
+    hooks_cfg = json.loads((plugin_dir / "hooks.json").read_text(encoding="utf-8"))
+    post_groups = hooks_cfg[f"{PLUGIN_NAME}-post-tool"]["PostToolUse"]
+    assert isinstance(post_groups, list) and post_groups[0]["matcher"] == "*" and post_groups[0]["hooks"]
+    pre_handlers = hooks_cfg[f"{PLUGIN_NAME}-pre-invocation"]["PreInvocation"]
+    assert isinstance(pre_handlers, list) and "matcher" not in pre_handlers[0] and pre_handlers[0]["type"] == "command"
     assert (plugin_dir / "scripts" / "ast_guard_hook.py").is_file()
     assert (plugin_dir / "rules" / "AGENTS.md").is_file()
     rules_txt = (plugin_dir / "rules" / "AGENTS.md").read_text(encoding="utf-8")
@@ -148,9 +154,15 @@ def test_hook_shared_registry_and_single_file_ruff_with_sharded_telemetry(tmp_pa
         "toolCall": {"name": "edit_file", "arguments": {"Path": str(bad_py)}},
     })
     out = ast_guard_hook.handle_pre_invocation({"conversationId": conv_id})
-    msg = (out.get("injectSteps") or [{}])[0].get("ephemeralMessage", "")
+    msg = ((out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage", "")
     assert "[no-utcnow]" in msg
     assert "[ruff:F821]" in msg
+
+    # Verify namespaced tool name + AbsolutePath extraction
+    extracted = ast_guard_hook._extract_edited_path({
+        "toolCall": {"name": "default_api:write_to_file", "args": {"AbsolutePath": str(bad_py)}},
+    })
+    assert extracted == bad_py
 
     shards = list(telemetry_dir.glob("metrics_*.jsonl"))
     assert len(shards) == 1

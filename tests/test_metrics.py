@@ -268,7 +268,7 @@ def test_gk_proof_receipt_and_hook_banner(tmp_path: Path, capsys):
     sp = ast_guard_hook._session_state_path(payload)
     ast_guard_hook._atomic_write_json(sp, {str(tmp_path / "src" / "a.py"): ["[no-raw] a.py:1 -> bad"]})
     res = ast_guard_hook.handle_pre_invocation(payload)
-    msg = res["injectSteps"][0]["ephemeralMessage"]
+    msg = res["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert "[GK-HOOK] GateKit ast-grep 拦截到 1 处违规" in msg
 
 

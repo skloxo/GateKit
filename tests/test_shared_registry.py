@@ -100,7 +100,7 @@ def test_ast_guard_hook_enforces_shared_registry(tmp_path: Path):
         "toolCall": {"name": "edit_file", "arguments": {"Path": str(page)}},
     })
     out = ast_guard_hook.handle_pre_invocation({"conversationId": cid})
-    msg = out["injectSteps"][0]["ephemeralMessage"]
+    msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
     assert "[GK-HOOK]" in msg
     assert "imageCompressor.ts" in msg
 

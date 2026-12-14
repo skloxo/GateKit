@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_NAME = "gatekit-guard"
-PLUGIN_VERSION = "0.2.0"
+PLUGIN_VERSION = "0.2.1"
 
 
 @dataclass
@@ -71,14 +71,9 @@ def _build_hooks_json(python_exe: Path, script_path: Path) -> dict[str, Any]:
         f"{PLUGIN_NAME}-pre-invocation": {
             "PreInvocation": [
                 {
-                    "matcher": "*",
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": f"{base_cmd} pre-invocation",
-                            "timeout": 4,
-                        }
-                    ],
+                    "type": "command",
+                    "command": f"{base_cmd} pre-invocation",
+                    "timeout": 4,
                 }
             ]
         },

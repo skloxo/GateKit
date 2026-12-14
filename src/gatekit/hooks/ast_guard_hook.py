@@ -31,7 +31,7 @@ EDIT_TOOLS = frozenset({
     "write_to_file",
 })
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".jsx"})
-PATH_KEYS = ("Path", "TargetFile", "path", "file_path", "target_file")
+PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "path", "file_path", "target_file")
 MAX_FINDINGS = 3
 MAX_MSG_CHARS = 480
 
@@ -73,7 +73,8 @@ def _read_json_safe(path: Path) -> dict[str, Any]:
 
 def _extract_edited_path(payload: dict[str, Any]) -> Path | None:
     tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
-    tool_name = str(tc.get("name") or payload.get("tool_name") or payload.get("toolName") or "").strip().lower()
+    raw_name = str(tc.get("name") or payload.get("tool_name") or payload.get("toolName") or "").strip().lower()
+    tool_name = raw_name.rsplit(":", 1)[-1]
     if tool_name not in EDIT_TOOLS:
         return None
     args = tc.get("arguments") or tc.get("args") or tc.get("input") or payload.get("tool_input") or {}
@@ -243,7 +244,7 @@ def _resolve_hook_metrics_path(anchor_dir: Path | None = None) -> Path:
                 break
             cur = cur.parent
     if shard_dir is not None:
-        host = re.sub(r"[^a-z0-9]+", "_", socket.gethostname().lower()).strip("_") or "node"
+        host = re.sub(r"[^a-z0-9_-]+", "-", socket.gethostname().lower()).strip("-") or "node"
         if sys.platform == "win32":
             os_tag = "win"
         elif sys.platform == "darwin":
@@ -403,7 +404,7 @@ def handle_pre_invocation(payload: dict[str, Any]) -> dict[str, Any]:
     msg = f"[GK-HOOK] GateKit ast-grep 拦截到 {len(lines)} 处违规，请先修复再继续：\n" + "\n".join(lines)
     if len(msg) > MAX_MSG_CHARS:
         msg = msg[: MAX_MSG_CHARS - 3] + "..."
-    return {"injectSteps": [{"ephemeralMessage": msg}]}
+    return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 
 
 def main(argv: list[str] | None = None) -> int:
