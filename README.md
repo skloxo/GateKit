@@ -68,6 +68,7 @@ See ready-to-use templates in [`examples/`](examples/):
 - **Engine (`GateKit`)**: Pure generic scheduler, built-in static/audit gates, scaffolder, and Fail-Open hook. Zero business logic, zero credentials, zero personal paths, and zero hardcoded single-project rules.
 - **Target Repo**: Declarative configs only (`gate_manifest.json`, `sgconfig.yml`, `*.ttl`, `knip.json`, `.jscpd.json`, optional `shared_registry`).
 - **Feature-Based Detection**: `gatekit init` only probes generic file markers (`pyproject.toml`, `package.json`, `tsconfig.json`, etc.) and never hardcodes project-specific test paths.
+- **Opt-In Toolkit Catalog**: GateKit provides a tiered toolkit—fast static/audit gates (`secrets_guard`, `code_bloat`, `ruff`, `ast_grep`, `shared_registry`, `api_contract`, `deptry`, `knip`, `jscpd`, `vulture`, `tbls`) vs. deep opt-in gates (`smoke_roundtrip`, `schemathesis`, `mutation`), which default to `optional: true` and only run when explicitly requested (`--include-optional` or explicit `gatekit audit`).
 
 ## Target Project Onboarding Contract (6 Rules)
 

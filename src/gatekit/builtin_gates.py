@@ -379,6 +379,18 @@ def resolve_builtin_gate(
             timeout_s=float(cfg.get("timeout_s", 120.0)),
         )
 
+    if builtin == "mutation":
+        from .mutation_gate import run_mutation_gate
+
+        return lambda ctx: run_mutation_gate(
+            ctx.repo_root,
+            engine=str(cfg.get("engine", "mutmut")),
+            paths_to_mutate=list(cfg["paths_to_mutate"]) if cfg.get("paths_to_mutate") else None,
+            cwd=str(cfg.get("cwd", ".")),
+            strict=strict,
+            timeout_s=float(cfg.get("timeout_s", 300.0)),
+        )
+
     if builtin == "tbls":
         from .tbls_gate import run_tbls_gate
 

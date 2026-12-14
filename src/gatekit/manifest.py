@@ -15,7 +15,7 @@ SUPPORTED_TIERS = frozenset({"static", "heavy", "e2e", "perf"})
 SUPPORTED_BUILTINS = frozenset(
     {
         "code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl",
-        "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip", "ruff", "deptry", "schemathesis",
+        "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip", "ruff", "deptry", "schemathesis", "mutation",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
@@ -213,7 +213,7 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "isolated_hypothesis": bool(g.get("isolated_hypothesis", False)),
                 "auto_pytest_xdist": bool(g.get("auto_pytest_xdist", False)),
                 "timeout_s": float(g.get("timeout_s", 600.0)),
-                "optional": bool(g.get("optional", tier in ("e2e", "perf"))),
+                "optional": bool(g.get("optional", tier in ("e2e", "perf") or builtin == "mutation")),
             }
         )
 
