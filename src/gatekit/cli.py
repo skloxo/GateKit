@@ -10,6 +10,7 @@ import sys
 from . import get_version_info
 from .self_update import check_and_refresh_gatekit
 from .cli_commands import (
+    _cmd_advise,
     _cmd_audit,
     _cmd_doctor,
     _cmd_drift_watch,
@@ -157,6 +158,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_fb.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
     p_fb.add_argument("--json", action="store_true", help="Emit JSON output")
     p_fb.set_defaults(func=_cmd_feedback)
+
+    # advise (bidirectional governance recommendations)
+    p_adv = sub.add_parser("advise", help="Inspect repo for cleanup, migrate-to-GK, and missing gate recommendations")
+    p_adv.add_argument("--repo", default=".", help="Path to target repository")
+    p_adv.add_argument("--manifest", default=None, help="Optional explicit gate_manifest.json path")
+    p_adv.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_adv.set_defaults(func=_cmd_advise)
 
     return parser
 

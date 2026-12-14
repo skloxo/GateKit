@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .git_utils import run_git
 
-AUTO_UPDATE_COMMANDS = frozenset({"verify", "audit", "release-check", "drift-watch", "init"})
+AUTO_UPDATE_COMMANDS = frozenset({"verify", "audit", "release-check", "drift-watch", "init", "advise"})
 
 
 @dataclass

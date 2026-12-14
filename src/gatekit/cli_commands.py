@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from . import get_version_info
+from .advisor import analyze_project_governance
 from .audit_gates import run_project_audits
 from .diff_classifier import classify_repo, select_gates_for_classification
 from .doctor import run_doctor
@@ -412,4 +413,13 @@ def _cmd_feedback(args: argparse.Namespace) -> int:
             f">>> GateKit Feedback [{args.project}] "
             f"recall={args.recall}/5 fp={args.fp} friction={args.friction}/5"
         )
+    return 0
+
+
+def _cmd_advise(args: argparse.Namespace) -> int:
+    report = analyze_project_governance(args.repo, manifest_path=args.manifest)
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.format_text())
     return 0
