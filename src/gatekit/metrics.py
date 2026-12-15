@@ -227,8 +227,15 @@ def record_metric(
         return None
 
 
+def is_escape_sync_feedback(row: dict[str, Any]) -> bool:
+    """Return True if a feedback record was synthesized by `escape-sync` (not human/agent UX smoothness)."""
+    return str(row.get("source") or "").strip() == "escape_sync" or str(row.get("note") or "").startswith("[escape-sync:")
+
+
 def extract_feedback_smoothness(row: dict[str, Any]) -> int | None:
     """Read feedback smoothness score (1-5, 5=best) with fallback to legacy `friction` field."""
+    if is_escape_sync_feedback(row):
+        return None
     raw = row.get("smoothness")
     if raw is None:
         raw = row.get("friction")
@@ -244,6 +251,7 @@ def record_feedback(
     friction: int | None = None,
     escaped: str = "",
     note: str = "",
+    source: str = "",
     metrics_path: str | Path | None = None,
 ) -> Path | None:
     """Append an Agent 4-dimension evaluation record to local JSONL (fail-open)."""
@@ -252,7 +260,11 @@ def record_feedback(
         raise ValueError("recall must be between 1 and 5")
     if int(fp) < 0:
         raise ValueError("fp must be >= 0")
-    if score is None or not (1 <= int(score) <= 5):
+    allow_no_smooth = bool(escaped.strip()) or source.strip() == "escape_sync"
+    if score is None:
+        if not allow_no_smooth:
+            raise ValueError("smoothness must be between 1 and 5")
+    elif not (1 <= int(score) <= 5):
         raise ValueError("smoothness must be between 1 and 5")
     if os.environ.get("GATEKIT_DISABLE_METRICS", "").strip() in {"1", "true", "yes"}:
         return None
@@ -265,10 +277,13 @@ def record_feedback(
         "duration_s": 0.0,
         "recall": int(recall),
         "fp": int(fp),
-        "smoothness": int(score),
-        "friction": int(score),
         "note": note.strip()[:240],
     }
+    if score is not None:
+        entry["smoothness"] = int(score)
+        entry["friction"] = int(score)
+    if source and source.strip():
+        entry["source"] = source.strip()[:40]
     if escaped and escaped.strip():
         entry["escaped"] = escaped.strip()[:80]
     try:

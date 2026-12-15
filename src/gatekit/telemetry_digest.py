@@ -15,6 +15,7 @@ from .metrics import (
     _locked_append_handle,
     _percentile,
     extract_feedback_smoothness,
+    is_escape_sync_feedback,
     record_metric,
     resolve_metrics_path,
 )
@@ -351,7 +352,11 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "message": f"Project `{proj}` logged {len(escaped_cats)} escaped defect(s) missed by GateKit ({cats_str}).",
             })
         recalls = [int(r["recall"]) for r in ordered_fb if r.get("recall") is not None]
-        explicit_smoothness = [int(r["smoothness"]) for r in ordered_fb if r.get("smoothness") is not None]
+        explicit_smoothness = [
+            int(r["smoothness"])
+            for r in ordered_fb
+            if r.get("smoothness") is not None and not is_escape_sync_feedback(r)
+        ]
         smoothness_scores = (
             explicit_smoothness
             if explicit_smoothness

@@ -185,3 +185,49 @@ def test_escape_sync_frontend_classification_and_ignore_patterns(tmp_path: Path,
     assert out["skipped_ignored"] == 2
     assert out["new_recorded"] == 2
     assert {it["category"] for it in out["items"]} == {"static_type_or_import", "frontend_chunk_drift"}
+
+
+def test_escape_sync_does_not_distort_smoothness_in_digest_or_stats(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from gatekit.metrics import compute_stats, load_metrics
+    from gatekit.telemetry_digest import compute_digest
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    issues_file = tmp_path / "issues.json"
+    issues_file.write_text(
+        json.dumps([{"id": "301", "title": "ModuleNotFoundError: No module named foo"}]),
+        encoding="utf-8",
+    )
+    metrics_file = tmp_path / "metrics.jsonl"
+    # Pre-seed a legacy escape-sync row that had smoothness=3
+    metrics_file.write_text(
+        json.dumps({
+            "ts": "2026-12-15T01:00:00+00:00",
+            "command": "feedback",
+            "project": "demo-app",
+            "recall": 2,
+            "fp": 0,
+            "smoothness": 3,
+            "escaped": "runtime_500",
+            "note": "[escape-sync:demo-app:300] old error",
+        }) + "\n",
+        encoding="utf-8",
+    )
+    rc = main([
+        "--no-auto-update",
+        "escape-sync",
+        "--project", "demo-app",
+        "--from-file", str(issues_file),
+        "--state-path", str(tmp_path / "seen.json"),
+        "--metrics-path", str(metrics_file),
+    ])
+    assert rc == 0
+    rows = load_metrics(metrics_file)
+    assert "smoothness" not in rows[-1]
+    assert rows[-1]["source"] == "escape_sync"
+    digest = compute_digest(rows)
+    gk_types = {a["type"] for a in digest["for_gatekit"]}
+    assert "escaped_defect" in gk_types
+    assert "low_recall" in gk_types
+    assert "low_smoothness" not in gk_types
+    stats = compute_stats(rows, metrics_path=metrics_file)
+    assert stats["overall"]["avg_smoothness"] is None

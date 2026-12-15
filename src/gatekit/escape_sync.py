@@ -150,9 +150,10 @@ def sync_escaped_defects(
                 project=project,
                 recall=2,
                 fp=0,
-                smoothness=3,
+                smoothness=None,
                 escaped=category,
                 note=note[:240],
+                source="escape_sync",
                 metrics_path=metrics_path,
             )
             seen.add(issue_key)
