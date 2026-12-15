@@ -45,7 +45,8 @@
       "tier": "heavy",
       "domains": ["backend"],
       "cmd": ["python", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "tests"],
-      "isolated_pytest_cache": true
+      "isolated_pytest_cache": true,
+      "auto_pytest_xdist": true
     }
   ],
   "release": {

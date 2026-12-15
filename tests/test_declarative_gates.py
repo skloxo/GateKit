@@ -336,6 +336,19 @@ def test_auto_pytest_xdist_injection_and_fallback(tmp_path: Path, monkeypatch: p
     assert cmd_exp is not None and cmd_exp.count("-n") == 1
 
 
+def test_recommended_pytest_workers_caps_high_core_hosts(monkeypatch: pytest.MonkeyPatch):
+    from gatekit.gate_runner import recommended_pytest_workers
+
+    monkeypatch.setattr("gatekit.gate_runner.os.cpu_count", lambda: 32)
+    monkeypatch.setattr("gatekit.gate_runner.sys.platform", "win32")
+    assert recommended_pytest_workers(parallel=True) == 4
+    assert recommended_pytest_workers(parallel=False) == 6
+
+    monkeypatch.setattr("gatekit.gate_runner.sys.platform", "linux")
+    assert recommended_pytest_workers(parallel=True) == 8
+    assert recommended_pytest_workers(parallel=False) == 16
+
+
 def test_git_safe_directory_flags_and_doctor_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import subprocess
     from gatekit.diff_classifier import _run_git as dc_git

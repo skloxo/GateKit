@@ -16,11 +16,13 @@ TIER_ORDER = ("static", "heavy", "e2e", "perf")
 
 
 def recommended_pytest_workers(parallel: bool = True) -> int:
-    """Throttle pytest-xdist workers under parallel gate execution to avoid Windows CPU thrashing."""
+    """Throttle pytest-xdist workers to avoid spawn overhead and CPU thrashing on high-core hosts."""
     cpus = os.cpu_count() or 4
     if parallel:
-        return max(2, cpus // 2)
-    return max(1, cpus)
+        workers = max(2, cpus // 2)
+        return min(4, workers) if sys.platform == "win32" else min(8, workers)
+    workers = max(1, cpus)
+    return min(6, workers) if sys.platform == "win32" else min(16, workers)
 
 
 def default_max_workers() -> int:
