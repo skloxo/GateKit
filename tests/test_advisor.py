@@ -58,3 +58,46 @@ def test_advise_unonboarded_repo_suggests_init(tmp_path: Path):
     assert len(rep.items) == 1
     assert rep.items[0].category == "adopt"
     assert "gatekit init" in rep.items[0].action
+
+
+def test_advise_upgrade_radar_flags_legacy_xdist_wsl_wrapper_ast_exclude_and_narrow_ruff(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "legacy"\nversion = "0.1.0"\n', encoding="utf-8")
+    manifest = {
+        "schema_version": 1,
+        "project": {"name": "legacy", "stack": "pure_python", "version_file": "pyproject.toml", "version_field": "project.version"},
+        "domains": {"backend": ["src/**"]},
+        "gates": [
+            {"id": "secrets_guard", "tier": "static", "domains": ["*"], "builtin": "secrets_guard"},
+            {"id": "code_bloat", "tier": "static", "domains": ["backend"], "builtin": "code_bloat"},
+            {"id": "ruff", "tier": "static", "domains": ["backend"], "builtin": "ruff", "config": {"select": ["E9", "F82"]}},
+            {
+                "id": "ast_grep",
+                "tier": "static",
+                "domains": ["backend"],
+                "builtin": "ast_grep",
+                "config": {"exclude": ["a.tsx", "b.tsx", "c.tsx"]},
+            },
+            {
+                "id": "pytest_hardcoded",
+                "tier": "heavy",
+                "domains": ["backend"],
+                "cmd": ["python", "-m", "pytest", "-n", "10", "tests"],
+                "auto_pytest_xdist": False,
+            },
+            {
+                "id": "vitest_wsl",
+                "tier": "heavy",
+                "domains": ["backend"],
+                "cmd": ["wsl", "python3", "scripts/wsl_fast_gate.py", "vitest", "run"],
+            },
+        ],
+    }
+    (tmp_path / "gate_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    rep = analyze_project_governance(tmp_path)
+    by_target = {i.target: i for i in rep.items}
+    assert "gate:pytest_hardcoded" in by_target and by_target["gate:pytest_hardcoded"].category == "cleanup"
+    assert "gate:vitest_wsl" in by_target and by_target["gate:vitest_wsl"].category == "cleanup"
+    assert "gate:ast_grep" in by_target and "ratchet" in by_target["gate:ast_grep"].action
+    assert "gate:ruff" in by_target and '"B"' in by_target["gate:ruff"].action
+    assert "builtin:import_guard" in by_target

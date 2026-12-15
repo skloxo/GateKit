@@ -40,6 +40,8 @@ _REUSABLE_CMD_HINTS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 _TEST_BUILD_TOKENS = ("pytest", "vitest", "jest", "tsc", "build", "compileall", "py_compile", "go test", "cargo test")
+_HARDCODED_XDIST_RE = re.compile(r"(?:^|\s)-n\s+\d+\b")
+_WSL_WRAPPER_RE = re.compile(r"(?i)wsl[_-]?(?:fast|gate|runner|sync)[A-Za-z0-9_.-]*\.(?:py|sh)\b")
 
 
 @dataclass
@@ -190,17 +192,67 @@ def analyze_project_governance(
                     )
                 )
 
-        # Pytest without xdist
-        if "pytest" in cmd_str.lower() and not g.get("auto_pytest_xdist") and "-n " not in cmd_str and "-nauto" not in cmd_str:
+        # Pytest without xdist OR hardcoded -n with auto_pytest_xdist disabled
+        if "pytest" in cmd_str.lower() and not g.get("auto_pytest_xdist"):
+            if _HARDCODED_XDIST_RE.search(cmd_str):
+                items.append(
+                    AdviseItem(
+                        category="cleanup",
+                        severity="medium",
+                        target=f"gate:{gid}",
+                        message="Pytest gate hardcodes `-n <N>` with `auto_pytest_xdist` disabled, bypassing platform worker capping & tier budget splitting.",
+                        action='Remove hardcoded `-n <N>` and set `"auto_pytest_xdist": true` (optionally `"xdist_max_workers"`).',
+                    )
+                )
+            elif "-n " not in cmd_str and "-nauto" not in cmd_str:
+                items.append(
+                    AdviseItem(
+                        category="adopt",
+                        severity="medium",
+                        target=f"gate:{gid}",
+                        message="Pytest gate runs single-threaded without xdist parallelism.",
+                        action='Enable `"auto_pytest_xdist": true` (or pass `-n auto`) to speed up heavy test runs.',
+                    )
+                )
+
+        # Custom WSL wrapper script instead of native wsl_ext4
+        if cmd_str and not g.get("wsl_ext4") and _WSL_WRAPPER_RE.search(cmd_str):
             items.append(
                 AdviseItem(
-                    category="adopt",
+                    category="cleanup",
                     severity="medium",
                     target=f"gate:{gid}",
-                    message="Pytest gate runs single-threaded without xdist parallelism.",
-                    action='Enable `"auto_pytest_xdist": true` (or pass `-n auto`) to speed up heavy test runs.',
+                    message="Gate invokes a custom WSL wrapper script instead of GateKit's native declarative `wsl_ext4` runner.",
+                    action='Configure `"wsl_ext4": {"enabled": true}` on the gate and remove the custom WSL wrapper script.',
                 )
             )
+
+        # Builtin upgrade radar: broad ast_grep exclude without ratchet/diff_only; narrow ruff select
+        gcfg = g.get("config") if isinstance(g.get("config"), dict) else {}
+        if g.get("builtin") == "ast_grep":
+            excl = gcfg.get("exclude") or []
+            if isinstance(excl, list) and len(excl) >= 3 and not any(gcfg.get(k) for k in ("ratchet", "max_count", "diff_only")):
+                items.append(
+                    AdviseItem(
+                        category="adopt",
+                        severity="medium",
+                        target=f"gate:{gid}",
+                        message=f"`ast_grep` excludes {len(excl)} path(s) wholesale, creating blind spots for new violations.",
+                        action='Replace broad `exclude` entries with declarative `ratchet`/`max_count` or `"diff_only": true`.',
+                    )
+                )
+        elif g.get("builtin") == "ruff":
+            sel = [str(s).upper() for s in (gcfg.get("select") or [])]
+            if sel and not any(s == "B" or s.startswith("B") for s in sel):
+                items.append(
+                    AdviseItem(
+                        category="adopt",
+                        severity="low",
+                        target=f"gate:{gid}",
+                        message="`ruff` gate only checks minimal syntax/undefined rules without Bugbear (`B`) or Security (`S`) rules.",
+                        action='Expand `select` with `"B"` (and optionally `"S"`) or enable `"changed_only": true` for zero-debt adoption.',
+                    )
+                )
 
     # 2. Scan scripts/ for legacy hand-rolled static check scripts overlapping with builtins
     scripts_dir = root / "scripts"
@@ -244,6 +296,17 @@ def analyze_project_governance(
                 target="builtin:ruff",
                 message="Python project has no `ruff` syntax/undefined-name static gate.",
                 action='Add `"builtin": "ruff"` (`select: ["E9", "F63", "F7", "F82"]`) for <50ms bug catching.',
+            )
+        )
+
+    if det.has_python and "import_guard" not in builtins_used:
+        items.append(
+            AdviseItem(
+                category="adopt",
+                severity="low",
+                target="builtin:import_guard",
+                message="Python project lacks static AST internal-import integrity guard (catches lazy ModuleNotFoundError).",
+                action='Add `"builtin": "import_guard"` to catch broken lazy/relative internal imports in <0.4s.',
             )
         )
 
