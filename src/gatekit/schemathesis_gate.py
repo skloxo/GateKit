@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
+import site
 import subprocess
 import sys
 import tempfile
@@ -18,9 +20,39 @@ def _find_schemathesis_cmd() -> list[str] | None:
     sbin = find_tool_binary("schemathesis", "schemathesis", "SCHEMATHESIS_BIN")
     if sbin:
         return [str(sbin)]
+    try:
+        user_base = site.getuserbase()
+        if user_base:
+            sub = "Scripts" if sys.platform == "win32" else "bin"
+            exe = "schemathesis.exe" if sys.platform == "win32" else "schemathesis"
+            cand = Path(user_base) / sub / exe
+            if cand.is_file():
+                return [str(cand)]
+    except Exception:
+        pass
     if importlib.util.find_spec("schemathesis") is not None:
-        return [sys.executable, "-m", "schemathesis"]
+        return [sys.executable, "-c", "from schemathesis.cli import schemathesis; schemathesis()"]
     return None
+
+
+def _detect_schemathesis_major(cmd_base: list[str], cwd: Path) -> int:
+    try:
+        res = subprocess.run(
+            [*cmd_base, "--version"],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        out = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = re.search(r"(\d+)\.\d+", out)
+        if m:
+            return int(m.group(1))
+    except Exception:
+        pass
+    return 3
 
 
 def run_schemathesis_gate(
@@ -31,6 +63,8 @@ def run_schemathesis_gate(
     checks: str = "all",
     max_examples: int = 20,
     base_url: str | None = None,
+    experimental_openapi_31: bool = True,
+    extra_args: list[str] | None = None,
     cwd: str = ".",
     strict: bool = False,
     timeout_s: float = 120.0,
@@ -51,19 +85,22 @@ def run_schemathesis_gate(
         )
 
     work_dir = (Path(project_root).resolve() / cwd).resolve()
-    cmd = [
-        *cmd_base,
-        "run",
-        schema,
-        "--checks",
-        checks,
-        "--hypothesis-max-examples",
-        str(int(max_examples)),
-    ]
+    major = _detect_schemathesis_major(cmd_base, work_dir)
+    cmd = [*cmd_base, "run", schema, "--checks", checks]
+    if major >= 4:
+        cmd.extend(["--max-examples", str(int(max_examples))])
+        if base_url:
+            cmd.extend(["--url", base_url])
+    else:
+        cmd.extend(["--hypothesis-max-examples", str(int(max_examples))])
+        if base_url:
+            cmd.extend(["--base-url", base_url])
     if app:
         cmd.extend(["--app", app])
-    if base_url:
-        cmd.extend(["--base-url", base_url])
+    extras = [str(a) for a in (extra_args or [])]
+    if major < 4 and experimental_openapi_31 and not any("openapi-3.1" in a for a in extras):
+        cmd.append("--experimental=openapi-3.1")
+    cmd.extend(extras)
 
     env = dict(os.environ)
     with tempfile.TemporaryDirectory(prefix="gk_st_hyp_") as hyp_dir:

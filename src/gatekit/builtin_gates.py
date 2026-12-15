@@ -398,6 +398,8 @@ def resolve_builtin_gate(
             checks=str(cfg.get("checks", "all")),
             max_examples=int(cfg.get("max_examples", 20)),
             base_url=cfg.get("base_url"),
+            experimental_openapi_31=bool(cfg.get("experimental_openapi_31", True)),
+            extra_args=list(cfg["extra_args"]) if cfg.get("extra_args") else None,
             cwd=str(cfg.get("cwd", ".")),
             strict=strict,
             timeout_s=float(cfg.get("timeout_s", 120.0)),
