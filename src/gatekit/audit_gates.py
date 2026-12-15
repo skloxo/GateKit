@@ -54,6 +54,10 @@ def run_ast_grep_gate(
     config_file: str | None = None,
     preset: str | None = None,
     exclude: list[str] | None = None,
+    max_count: int | None = None,
+    ratchet: dict[str, Any] | str | Path | None = None,
+    diff_only: bool = False,
+    base_ref: str | None = None,
     strict: bool = False,
 ) -> AuditGateResult:
     project_root = Path(project_root).resolve()
@@ -103,31 +107,26 @@ def run_ast_grep_gate(
             details=[err_msg[:300]],
         )
     items = json.loads(raw_out) if raw_out.startswith("[") else []
-    errs, warns = [], 0
-    if exclude:
-        from .git_utils import match_any_glob, normalize_rel_path
-    for it in items:
-        raw_file = str(it.get("file", ""))
-        if exclude and raw_file:
-            rel_file = normalize_rel_path(raw_file)
-            if match_any_glob(rel_file, exclude):
-                continue
-        sev = str(it.get("severity", "error")).lower()
-        if sev == "error":
-            f = Path(raw_file).name
-            ln = int(it.get("range", {}).get("start", {}).get("line", 0)) + 1
-            errs.append(f"[{it.get('ruleId')}] {f}:{ln} -> {it.get('message')}")
-        else:
-            warns += 1
+    from .ratchet_utils import evaluate_ast_grep_items
+
+    passed, err_cnt, warns, summary, details = evaluate_ast_grep_items(
+        project_root,
+        items,
+        exclude=exclude,
+        max_count=max_count,
+        ratchet=ratchet,
+        diff_only=diff_only,
+        base_ref=base_ref,
+    )
     gate_name = f"ast_grep:{preset}" if preset else "ast_grep"
     return AuditGateResult(
         gate=gate_name,
-        passed=len(errs) == 0,
-        errors=len(errs),
+        passed=passed,
+        errors=err_cnt,
         warnings=warns,
         duration_s=dt,
-        summary=f"err={len(errs)}, warn={warns}",
-        details=errs[:15],
+        summary=summary,
+        details=details,
     )
 
 

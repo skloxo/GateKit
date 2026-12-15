@@ -282,12 +282,10 @@ def resolve_builtin_gate(
 
     if builtin == "ast_grep":
         return lambda ctx: run_ast_grep_gate(
-            ctx.repo_root,
-            targets=cfg.get("targets"),
-            config_file=cfg.get("config_file"),
-            preset=cfg.get("preset"),
-            exclude=cfg.get("exclude"),
-            strict=strict,
+            ctx.repo_root, targets=cfg.get("targets"), config_file=cfg.get("config_file"),
+            preset=cfg.get("preset"), exclude=cfg.get("exclude"), max_count=cfg.get("max_count"),
+            ratchet=cfg.get("ratchet"), diff_only=bool(cfg.get("diff_only", False)),
+            base_ref=cfg.get("base_ref"), strict=strict,
         )
 
     if builtin == "shacl":
@@ -454,7 +452,10 @@ def resolve_builtin_gate(
     if builtin == "shared_registry":
         from .shared_registry import run_shared_registry_builtin
 
-        return lambda ctx: run_shared_registry_builtin(ctx.repo_root, rules=cfg.get("rules"))
+        return lambda ctx: run_shared_registry_builtin(
+            ctx.repo_root, rules=cfg.get("rules"), ratchet=cfg.get("ratchet"),
+            diff_only=bool(cfg.get("diff_only", False)), base_ref=cfg.get("base_ref"),
+        )
 
     if builtin == "anti_fake_data":
         from .anti_fake_data_gate import run_anti_fake_data_gate

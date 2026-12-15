@@ -23,7 +23,7 @@ def test_ast_grep_unknown_preset_fails_closed(tmp_path: Path):
 def test_ast_grep_builtin_forwards_preset_and_exclude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     captured: dict[str, object] = {}
 
-    def fake_ast(repo_root, *, targets=None, config_file=None, preset=None, exclude=None, strict=False):
+    def fake_ast(repo_root, *, targets=None, config_file=None, preset=None, exclude=None, strict=False, **_extra):
         captured.update(
             repo_root=repo_root,
             targets=targets,

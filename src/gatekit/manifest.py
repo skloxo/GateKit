@@ -283,6 +283,12 @@ def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
             raise ManifestError(f"shared_registry[{idx}].paths must be a list of strings")
         if not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude):
             raise ManifestError(f"shared_registry[{idx}].exclude must be a list of strings")
+        raw_max = entry.get("max_count")
+        max_count: int | None = None
+        if raw_max is not None:
+            if isinstance(raw_max, bool) or not isinstance(raw_max, int) or raw_max < 0:
+                raise ManifestError(f"shared_registry[{idx}].max_count must be a non-negative integer")
+            max_count = raw_max
         items.append({
             "id": str(entry.get("id") or Path(comp.strip()).stem),
             "component": comp.strip().replace("\\", "/"),
@@ -292,6 +298,8 @@ def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
             "message": str(entry.get("message") or f"Reuse shared component {comp.strip()}"),
             "skip_comments": bool(entry.get("skip_comments", False)),
             "ignore_case": bool(entry.get("ignore_case", False)),
+            "max_count": max_count,
+            "diff_only": bool(entry.get("diff_only", False)),
         })
     return items
 
