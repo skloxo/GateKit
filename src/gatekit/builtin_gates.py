@@ -436,4 +436,9 @@ def resolve_builtin_gate(
             extra_text_fields=cfg.get("extra_text_fields"),
         )
 
+    if builtin == "shared_registry":
+        from .shared_registry import run_shared_registry_builtin
+
+        return lambda ctx: run_shared_registry_builtin(ctx.repo_root, rules=cfg.get("rules"))
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

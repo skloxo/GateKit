@@ -16,7 +16,7 @@ SUPPORTED_BUILTINS = frozenset(
     {
         "code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl",
         "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip",
-        "ruff", "deptry", "schemathesis", "mutation", "version_ssot", "changelog_guard",
+        "ruff", "deptry", "schemathesis", "mutation", "version_ssot", "changelog_guard", "shared_registry",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
@@ -288,6 +288,8 @@ def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
             "paths": list(paths),
             "exclude": [e.replace("\\", "/") for e in exclude],
             "message": str(entry.get("message") or f"Reuse shared component {comp.strip()}"),
+            "skip_comments": bool(entry.get("skip_comments", False)),
+            "ignore_case": bool(entry.get("ignore_case", False)),
         })
     return items
 

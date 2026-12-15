@@ -112,7 +112,8 @@
               "knip",
               "jscpd",
               "version_ssot",
-              "changelog_guard"
+              "changelog_guard",
+              "shared_registry"
             ],
             "description": "Built-in GateKit static/audit gate name (mutually exclusive with cmd)."
           },

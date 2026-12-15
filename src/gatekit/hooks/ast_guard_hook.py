@@ -30,7 +30,7 @@ EDIT_TOOLS = frozenset({
     "multi_replace_file_content",
     "write_to_file",
 })
-CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".jsx"})
+CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".css"})
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "path", "file_path", "target_file")
 MAX_FINDINGS = 3
 MAX_MSG_CHARS = 480
@@ -152,8 +152,12 @@ def _check_shared_registry(target: Path) -> list[str]:
             continue
         rid = str(entry.get("id") or Path(comp).stem)
         msg = str(entry.get("message") or f"Reuse {comp}")
+        skip_comments = bool(entry.get("skip_comments", False))
+        rx_flags = re.IGNORECASE if entry.get("ignore_case") else 0
         for ln_no, ln in enumerate(lines, 1):
-            if any(re.search(str(p), ln) for p in patterns):
+            if skip_comments and ln.strip().startswith(("#", "//", "/*", "*", "{/*")):
+                continue
+            if any(re.search(str(p), ln, rx_flags) for p in patterns):
                 hits.append(f"[{rid}] {target.name}:{ln_no} -> reuse {comp} ({msg})")
                 break
         if len(hits) >= MAX_FINDINGS:

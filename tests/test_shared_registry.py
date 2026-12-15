@@ -136,3 +136,45 @@ def test_shared_registry_prunes_venv_and_node_modules_and_handles_oserror(tmp_pa
     res = run_shared_registry_gate(tmp_path, manifest)
     assert res.passed is True
     assert res.errors == 0
+
+
+def test_shared_registry_skip_comments_ignore_case_and_builtin_scheduler(tmp_path: Path):
+    from gatekit.scheduler import run_gates_parallel
+
+    (tmp_path / "src").mkdir()
+    css = tmp_path / "src" / "theme.css"
+    css.write_text("/* #10B981 allowed in comment */\n.badge { color: #10B981; }\n", encoding="utf-8")
+    clean_ts = tmp_path / "src" / "ok.ts"
+    clean_ts.write_text("// bg-emerald-500 is forbidden\nexport const color = 'cyan-500';\n", encoding="utf-8")
+
+    manifest_data = _base_manifest([
+        {
+            "id": "no-green-hex",
+            "component": "UI Visual SSOT (cyan-500)",
+            "paths": ["src/**/*.css", "src/**/*.ts"],
+            "forbid_patterns": [r"#10b981\b", r"\bbg-emerald-\d+\b"],
+            "skip_comments": True,
+            "ignore_case": True,
+            "message": "Use cyan-500 instead of green",
+        }
+    ])
+    (tmp_path / "gate_manifest.json").write_text(json.dumps(manifest_data), encoding="utf-8")
+
+    sched = run_gates_parallel(
+        [{"id": "sr_gate", "name": "Shared Registry", "tier": "static", "domains": ["*"], "builtin": "shared_registry"}],
+        tmp_path,
+    )
+    assert sched.all_passed is False
+    details = sched.results[0].details.get("details", [])
+    assert len(details) == 1
+    assert "src/theme.css:2" in details[0]
+
+    # Hook also respects skip_comments + ignore_case on .css files
+    cid = f"sr-css-{tmp_path.name}"
+    ast_guard_hook.handle_post_tool({
+        "conversationId": cid,
+        "toolCall": {"name": "edit_file", "args": {"Path": str(css)}},
+    })
+    out = ast_guard_hook.handle_pre_invocation({"conversationId": cid})
+    msg = out["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "theme.css:2" in msg
