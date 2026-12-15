@@ -403,11 +403,21 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         auto_discover=auto_disc,
     )
     if getattr(args, "digest", False):
+        from .telemetry_scorecard import compute_objective_scorecard, format_scorecard_lines, load_failure_events
+
         digest = compute_digest(records)
+        failures = load_failure_events(
+            args.metrics_path,
+            project=args.project,
+            days=args.days,
+            extra_metrics_paths=extra,
+            auto_discover=auto_disc,
+        )
+        digest["scorecard"] = compute_objective_scorecard(records, digest, failures)
         if args.json:
             print(json.dumps(digest, ensure_ascii=False, indent=2))
         else:
-            print(format_digest_text(digest))
+            print(format_digest_text(digest) + "\n" + "\n".join(format_scorecard_lines(digest["scorecard"])))
         return 0
     stats = compute_stats(
         records,

@@ -239,6 +239,7 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "timeout_s": float(g.get("timeout_s", 600.0)),
                 "optional": bool(g.get("optional", tier in ("e2e", "perf") or builtin == "mutation")),
                 "advisory_ignore": bool(g.get("advisory_ignore", False)),
+                "advisory_ignore_reason": str(g.get("advisory_ignore_reason") or "").strip(),
             }
         )
 
