@@ -14,6 +14,7 @@ from .cli_commands import (
     _cmd_audit,
     _cmd_doctor,
     _cmd_drift_watch,
+    _cmd_escape_sync,
     _cmd_feedback,
     _cmd_hook,
     _cmd_init,
@@ -190,6 +191,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_adv.add_argument("--manifest", default=None, help="Optional explicit gate_manifest.json path")
     p_adv.add_argument("--json", action="store_true", help="Emit JSON output")
     p_adv.set_defaults(func=_cmd_advise)
+
+    # escape-sync (runtime GlitchTip/Sentry/JSONL escaped defect ingestion)
+    p_esc = sub.add_parser("escape-sync", help="Sync unresolved runtime errors into GateKit escaped-defect telemetry")
+    p_esc.add_argument("--project", required=True, help="Target project name")
+    p_esc.add_argument("--api-url", default=None, help="GlitchTip/Sentry issues REST API URL")
+    p_esc.add_argument("--token-env", default="GLITCHTIP_API_TOKEN", help="Env var holding Bearer API token")
+    p_esc.add_argument("--from-file", default=None, help="Local JSON array or JSONL file of runtime issues")
+    p_esc.add_argument("--state-path", default=None, help="Override deduplication state JSON path")
+    p_esc.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
+    p_esc.add_argument("--timeout", type=float, default=5.0, help="HTTP timeout in seconds (default: 5.0)")
+    p_esc.add_argument("--dry-run", action="store_true", help="Preview new escaped defects without writing telemetry")
+    p_esc.add_argument("--json", action="store_true", help="Emit JSON output")
+    p_esc.set_defaults(func=_cmd_escape_sync)
 
     return parser
 

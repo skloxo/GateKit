@@ -1,0 +1,144 @@
+"""Tests for builtin alembic_dry_run gate and runtime escape-sync CLI."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from gatekit.alembic_dry_run_gate import run_alembic_dry_run_gate
+from gatekit.builtin_gates import resolve_builtin_gate
+from gatekit.cli import main
+from gatekit.escape_sync import classify_escape_category
+from gatekit.gate_runner import GateRunContext
+
+
+def test_alembic_dry_run_skips_or_fails_when_ini_missing(tmp_path: Path):
+    res_soft = run_alembic_dry_run_gate(tmp_path, strict=False)
+    assert res_soft.passed is True and res_soft.skipped is True
+
+    res_strict = run_alembic_dry_run_gate(tmp_path, strict=True)
+    assert res_strict.passed is False and res_strict.skipped is False
+
+
+def test_alembic_dry_run_migrates_temp_copy_and_preserves_source_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    (backend / "alembic.ini").write_text("[alembic]\n", encoding="utf-8")
+    src_db = backend / "prod.db"
+    conn = sqlite3.connect(str(src_db))
+    try:
+        conn.execute("CREATE TABLE legacy (id INTEGER PRIMARY KEY)")
+        conn.commit()
+    finally:
+        conn.close()
+    before_bytes = src_db.read_bytes()
+
+    seen_steps: list[list[str]] = []
+
+    def fake_run(cmd, *, env=None, **kwargs):
+        seen_steps.append(list(cmd))
+        db_url = (env or {}).get("DATABASE_URL", "")
+        db_path = Path(db_url.replace("sqlite:///", ""))
+        c = sqlite3.connect(str(db_path))
+        try:
+            c.execute("CREATE TABLE IF NOT EXISTS alembic_version (version_num VARCHAR(32) NOT NULL)")
+            c.execute("DELETE FROM alembic_version")
+            c.execute("INSERT INTO alembic_version VALUES ('0042_head')")
+            c.execute("CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY)")
+            c.commit()
+        finally:
+            c.close()
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    monkeypatch.setattr("gatekit.alembic_dry_run_gate._find_alembic_cmd", lambda: ["alembic"])
+    monkeypatch.setattr("gatekit.alembic_dry_run_gate.subprocess.run", fake_run)
+
+    fn = resolve_builtin_gate(
+        "alembic_dry_run",
+        {
+            "cwd": "backend",
+            "source_db": "backend/prod.db",
+            "check_downgrade": True,
+            "required_tables": ["legacy", "orders"],
+        },
+    )
+    ctx = GateRunContext(gate_id="alembic", repo_root=tmp_path, cwd=tmp_path, tmp_root=tmp_path / "tmp")
+    res = fn(ctx)
+    assert res.passed is True
+    assert "[copy]" in res.summary
+    assert "head=0042_head" in res.summary
+    assert len(seen_steps) == 3  # upgrade -> downgrade -1 -> reupgrade
+    assert src_db.read_bytes() == before_bytes
+
+
+def test_classify_escape_category():
+    assert classify_escape_category("sqlite3.OperationalError: no such column: x") == "db_migration"
+    assert classify_escape_category("HTTP 422 ValidationError on /api/v1/items") == "api_contract"
+    assert classify_escape_category("AttributeError: 'NoneType' object has no attribute 'id'") == "static_type_or_import"
+    assert classify_escape_category("HTTP 403 Forbidden permission denied") == "auth_rbac"
+    assert classify_escape_category("Unhandled ZeroDivisionError") == "runtime_500"
+
+
+def test_escape_sync_cli_ingests_and_deduplicates(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    issues_file = tmp_path / "issues.json"
+    issues_file.write_text(
+        json.dumps(
+            [
+                {"id": "101", "title": "OperationalError: no such column foo", "culprit": "app.db"},
+                {"id": "102", "title": "AttributeError: missing attr", "culprit": "app.views"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    state_file = tmp_path / "seen.json"
+    metrics_file = tmp_path / "metrics.jsonl"
+
+    rc1 = main(
+        [
+            "--no-auto-update",
+            "escape-sync",
+            "--project",
+            "demo-app",
+            "--from-file",
+            str(issues_file),
+            "--state-path",
+            str(state_file),
+            "--metrics-path",
+            str(metrics_file),
+            "--json",
+        ]
+    )
+    assert rc1 == 0
+    out1 = json.loads(capsys.readouterr().out)
+    assert out1["fetched"] == 2
+    assert out1["new_recorded"] == 2
+    assert out1["skipped_seen"] == 0
+    lines = [json.loads(ln) for ln in metrics_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert len(lines) == 2
+    assert {ln["escaped"] for ln in lines} == {"db_migration", "static_type_or_import"}
+
+    # Second run is 100% idempotent
+    rc2 = main(
+        [
+            "--no-auto-update",
+            "escape-sync",
+            "--project",
+            "demo-app",
+            "--from-file",
+            str(issues_file),
+            "--state-path",
+            str(state_file),
+            "--metrics-path",
+            str(metrics_file),
+            "--json",
+        ]
+    )
+    assert rc2 == 0
+    out2 = json.loads(capsys.readouterr().out)
+    assert out2["new_recorded"] == 0
+    assert out2["skipped_seen"] == 2

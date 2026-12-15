@@ -472,4 +472,21 @@ def resolve_builtin_gate(
             ignore_models=cfg.get("ignore_models"),
         )
 
+    if builtin == "alembic_dry_run":
+        from .alembic_dry_run_gate import run_alembic_dry_run_gate
+
+        return lambda ctx: run_alembic_dry_run_gate(
+            ctx.repo_root,
+            cwd=str(cfg.get("cwd", ".")),
+            alembic_ini=str(cfg.get("alembic_ini", "alembic.ini")),
+            source_db=cfg.get("source_db"),
+            db_env_var=str(cfg.get("db_env_var", "DATABASE_URL")),
+            pre_upgrade_cmd=list(cfg["pre_upgrade_cmd"]) if cfg.get("pre_upgrade_cmd") else None,
+            check_downgrade=bool(cfg.get("check_downgrade", False)),
+            check_foreign_keys=bool(cfg.get("check_foreign_keys", True)),
+            required_tables=list(cfg["required_tables"]) if cfg.get("required_tables") else None,
+            timeout_s=float(cfg.get("timeout_s", 120.0)),
+            strict=strict,
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

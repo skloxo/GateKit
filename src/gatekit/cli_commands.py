@@ -472,3 +472,9 @@ def _cmd_advise(args: argparse.Namespace) -> int:
     else:
         print(report.format_text())
     return 0
+
+
+def _cmd_escape_sync(args: argparse.Namespace) -> int:
+    from .escape_sync import run_escape_sync_cli
+
+    return run_escape_sync_cli(args)
