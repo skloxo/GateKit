@@ -142,3 +142,46 @@ def test_escape_sync_cli_ingests_and_deduplicates(tmp_path: Path, capsys, monkey
     out2 = json.loads(capsys.readouterr().out)
     assert out2["new_recorded"] == 0
     assert out2["skipped_seen"] == 2
+
+
+def test_escape_sync_frontend_classification_and_ignore_patterns(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    assert classify_escape_category("Cannot read properties of undefined (reading 'Tab')") == "static_type_or_import"
+    assert classify_escape_category("ReferenceError: widget is not defined") == "static_type_or_import"
+    assert classify_escape_category("Failed to fetch dynamically imported module: /assets/app.js") == "frontend_chunk_drift"
+    assert classify_escape_category("ChunkLoadError: Loading chunk 42 failed") == "frontend_chunk_drift"
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "gate_manifest.json").write_text(
+        json.dumps({"escape_sync": {"ignore_patterns": ["device offline"]}}),
+        encoding="utf-8",
+    )
+    issues_file = tmp_path / "issues.json"
+    issues_file.write_text(
+        json.dumps([
+            {"id": "201", "title": "HTTPException: sensor timeout - device offline"},
+            {"id": "202", "title": "External gateway 503 maintenance"},
+            {"id": "203", "title": "[Frontend] Cannot read properties of undefined (reading 'View')"},
+            {"id": "204", "title": "Failed to fetch dynamically imported module: /assets/a.js"},
+        ]),
+        encoding="utf-8",
+    )
+    rc = main([
+        "--no-auto-update",
+        "escape-sync",
+        "--project", "demo-app",
+        "--repo", str(repo),
+        "--from-file", str(issues_file),
+        "--ignore-pattern", "gateway 503",
+        "--state-path", str(tmp_path / "seen.json"),
+        "--metrics-path", str(tmp_path / "metrics.jsonl"),
+        "--dry-run",
+        "--json",
+    ])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["fetched"] == 4
+    assert out["skipped_ignored"] == 2
+    assert out["new_recorded"] == 2
+    assert {it["category"] for it in out["items"]} == {"static_type_or_import", "frontend_chunk_drift"}

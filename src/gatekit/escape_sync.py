@@ -5,11 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
 
+from .manifest import DEFAULT_MANIFEST_NAME
 from .metrics import record_feedback
 
 DEFAULT_ESCAPE_STATE_PATH = Path.home() / ".gemini" / "gatekit" / "escape_seen.json"
@@ -20,13 +22,44 @@ def classify_escape_category(title: str, culprit: str = "") -> str:
     text = f"{title} {culprit}".lower()
     if any(k in text for k in ("integrityerror", "operationalerror", "no such column", "alembic", "sqlite", "foreign key")):
         return "db_migration"
+    if any(k in text for k in ("failed to fetch dynamically imported module", "chunkloaderror", "loading chunk", "dynamically imported module")):
+        return "frontend_chunk_drift"
     if any(k in text for k in ("404", "405", "422", "validationerror", "openapi", "route", "endpoint")):
         return "api_contract"
-    if any(k in text for k in ("typeerror", "attributeerror", "nameerror", "importerror", "modulenotfound")):
+    if any(
+        k in text
+        for k in (
+            "typeerror",
+            "attributeerror",
+            "nameerror",
+            "importerror",
+            "modulenotfound",
+            "referenceerror",
+            "cannot read properties of",
+            "cannot read property",
+            "is not a function",
+            "is not defined",
+        )
+    ):
         return "static_type_or_import"
     if any(k in text for k in ("401", "403", "permission", "unauthorized", "jwt", "token")):
         return "auth_rbac"
     return "runtime_500"
+
+
+def _load_manifest_ignore_patterns(repo: Path | None) -> list[str]:
+    if repo is None:
+        return []
+    mpath = repo / DEFAULT_MANIFEST_NAME
+    if not mpath.is_file():
+        return []
+    try:
+        raw = json.loads(mpath.read_text(encoding="utf-8"))
+        esc = raw.get("escape_sync") if isinstance(raw, dict) else None
+        pats = esc.get("ignore_patterns") if isinstance(esc, dict) else None
+        return [str(p) for p in pats if str(p).strip()] if isinstance(pats, list) else []
+    except Exception:
+        return []
 
 
 def _load_seen(state_path: Path) -> set[str]:
@@ -86,17 +119,24 @@ def sync_escaped_defects(
     issues: list[dict[str, Any]],
     state_path: Path | None = None,
     metrics_path: str | Path | None = None,
+    ignore_patterns: list[str] | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Deduplicate runtime issues and record unseen ones into GateKit telemetry as escaped defects."""
     st_path = state_path or DEFAULT_ESCAPE_STATE_PATH
     seen = _load_seen(st_path)
+    compiled_ignores = [re.compile(p, re.IGNORECASE) for p in (ignore_patterns or []) if str(p).strip()]
     recorded: list[dict[str, str]] = []
     skipped_seen = 0
+    skipped_ignored = 0
 
     for item in issues:
         title = str(item.get("title") or item.get("message") or "Unknown runtime error").strip()
         culprit = str(item.get("culprit") or item.get("location") or "").strip()
+        haystack = f"{title} {culprit}"
+        if any(rx.search(haystack) for rx in compiled_ignores):
+            skipped_ignored += 1
+            continue
         raw_id = str(item.get("id") or item.get("shortId") or "").strip()
         issue_key = f"{project}:{raw_id}" if raw_id else f"{project}:{hashlib.sha1(title.encode('utf-8')).hexdigest()[:12]}"
         if issue_key in seen:
@@ -125,6 +165,7 @@ def sync_escaped_defects(
         "fetched": len(issues),
         "new_recorded": len(recorded),
         "skipped_seen": skipped_seen,
+        "skipped_ignored": skipped_ignored,
         "dry_run": dry_run,
         "items": recorded,
     }
@@ -141,20 +182,25 @@ def run_escape_sync_cli(args: Any) -> int:
         print("Error: specify either --api-url or --from-file", file=sys.stderr)
         return 2
 
+    repo_path = Path(args.repo).resolve() if getattr(args, "repo", None) else None
+    ignore_patterns = _load_manifest_ignore_patterns(repo_path) + list(getattr(args, "ignore_pattern", None) or [])
+
     res = sync_escaped_defects(
         project=str(args.project),
         issues=issues,
         state_path=Path(args.state_path) if args.state_path else None,
         metrics_path=args.metrics_path,
+        ignore_patterns=ignore_patterns,
         dry_run=bool(args.dry_run),
     )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
         tag = " (dry-run)" if res["dry_run"] else ""
+        ign = f" ignored={res['skipped_ignored']}" if res["skipped_ignored"] else ""
         print(
             f">>> GateKit Escape-Sync [{res['project']}]{tag} "
-            f"fetched={res['fetched']} new={res['new_recorded']} seen={res['skipped_seen']}"
+            f"fetched={res['fetched']} new={res['new_recorded']} seen={res['skipped_seen']}{ign}"
         )
         for it in res["items"][:10]:
             print(f"  - [{it['category']}] {it['title']}")
