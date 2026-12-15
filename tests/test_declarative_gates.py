@@ -349,6 +349,41 @@ def test_recommended_pytest_workers_caps_high_core_hosts(monkeypatch: pytest.Mon
     assert recommended_pytest_workers(parallel=False) == 16
 
 
+def test_vulture_builtin_gate_resolves_and_forwards_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from gatekit.audit_gates import AuditGateResult
+    from gatekit.builtin_gates import resolve_builtin_gate
+    from gatekit.gate_runner import GateRunContext
+
+    captured: dict[str, object] = {}
+
+    def fake_vulture(repo_root, *, targets=None, min_confidence=80, ignore_names=None, strict=False):
+        captured.update(
+            repo_root=repo_root,
+            targets=targets,
+            min_confidence=min_confidence,
+            ignore_names=ignore_names,
+            strict=strict,
+        )
+        return AuditGateResult(gate="vulture", passed=True, summary="clean")
+
+    monkeypatch.setattr("gatekit.audit_gates.run_vulture_gate", fake_vulture)
+    fn = resolve_builtin_gate(
+        "vulture",
+        {"targets": ["src"], "min_confidence": 85, "ignore_names": ["_*"]},
+        strict=True,
+    )
+    ctx = GateRunContext(gate_id="vulture", repo_root=tmp_path, cwd=tmp_path, tmp_root=tmp_path / "tmp")
+    res = fn(ctx)
+    assert res.passed is True
+    assert captured == {
+        "repo_root": tmp_path,
+        "targets": ["src"],
+        "min_confidence": 85,
+        "ignore_names": ["_*"],
+        "strict": True,
+    }
+
+
 def test_git_safe_directory_flags_and_doctor_warning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     import subprocess
     from gatekit.diff_classifier import _run_git as dc_git

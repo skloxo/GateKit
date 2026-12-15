@@ -53,13 +53,13 @@ def test_filter_gates_by_selection_errors_on_unknown_or_empty_intersection():
     ]
     try:
         filter_gates_by_selection(gates, gates, only_ids=["missing"])
-        assert False, "expected ValueError"
+        raise AssertionError("expected ValueError")
     except ValueError as exc:
         assert "Unknown gate id(s): missing" in str(exc)
 
     try:
         filter_gates_by_selection(gates, gates, only_ids=["h1"], static_only=True)
-        assert False, "expected ValueError"
+        raise AssertionError("expected ValueError")
     except ValueError as exc:
         assert "No static-tier gates" in str(exc)
 

@@ -40,6 +40,49 @@
       }
     },
     {
+      "id": "ruff",
+      "name": "Ruff Syntax & Bugbear Guard",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "ruff",
+      "config": {
+        "targets": ["src", "tests"],
+        "select": ["E9", "F63", "F7", "F82", "F811", "B"]
+      }
+    },
+    {
+      "id": "deptry",
+      "name": "Zero-Dependency Hygiene Guard (deptry)",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "deptry",
+      "config": {
+        "targets": ["src"],
+        "ignore": ["DEP002"]
+      }
+    },
+    {
+      "id": "vulture",
+      "name": "Python Dead-Code Guard (vulture)",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "vulture",
+      "config": {
+        "targets": ["src"],
+        "min_confidence": 80
+      }
+    },
+    {
+      "id": "jscpd",
+      "name": "Code Duplication Ratchet (jscpd)",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "jscpd",
+      "config": {
+        "config_file": ".jscpd.json"
+      }
+    },
+    {
       "id": "pytest",
       "name": "GateKit Unit Test Suite",
       "tier": "heavy",

@@ -312,6 +312,17 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "vulture":
+        from .audit_gates import run_vulture_gate
+
+        return lambda ctx: run_vulture_gate(
+            ctx.repo_root,
+            targets=cfg.get("targets"),
+            min_confidence=int(cfg.get("min_confidence", 80)),
+            ignore_names=cfg.get("ignore_names"),
+            strict=strict,
+        )
+
     if builtin == "api_contract":
         from .audit_gates import run_api_contract_gate
 
