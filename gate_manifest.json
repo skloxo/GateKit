@@ -111,6 +111,21 @@
       "cmd": ["python", "-m", "pytest", "-o", "addopts=", "-q", "--tb=short", "tests"],
       "isolated_pytest_cache": true,
       "auto_pytest_xdist": true
+    },
+    {
+      "id": "mutation",
+      "name": "Core Ratchet Mutation Baseline (mutmut)",
+      "tier": "heavy",
+      "domains": ["backend"],
+      "builtin": "mutation",
+      "optional": true,
+      "config": {
+        "engine": "mutmut",
+        "mutant_names": ["gatekit.ratchet_utils.x_load_ratchet_limits*"],
+        "max_children": 4,
+        "min_score": 0.70,
+        "timeout_s": 120
+      }
     }
   ],
   "release": {

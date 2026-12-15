@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gatekit"
-version = "0.2.67"
+version = "0.2.68"
 description = "Cross-project smart quality gate, anti-hand-roll AST guard, SHACL data audit, and release guard engine."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -28,3 +28,8 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 gatekit = ["schema/*.json", "hooks/*.py", "rules/*.yml", "rules/**/*.yml"]
+
+[tool.mutmut]
+source_paths = ["src/gatekit/ratchet_utils.py"]
+also_copy = ["src/gatekit"]
+pytest_add_cli_args_test_selection = ["tests/test_declarative_ratchets.py"]

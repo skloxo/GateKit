@@ -9,3 +9,4 @@ projects.json
 reports/
 .env
 .env.*
+mutants/
