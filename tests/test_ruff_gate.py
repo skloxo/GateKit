@@ -59,3 +59,22 @@ def test_ruff_gate_parses_json_findings_and_cli_flag(tmp_path: Path, monkeypatch
     assert rc == 1
     payload = json.loads(capsys.readouterr().out)
     assert any(g["gate"] == "ruff" and g["passed"] is False for g in payload["gates"])
+
+
+def test_ruff_gate_inherits_pyproject_ignore_for_fastapi_depends(tmp_path: Path):
+    from gatekit.ruff_gate import _find_ruff_cmd, _load_project_ruff_ignores
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "pyproject.toml").write_text(
+        '[tool.ruff.lint]\nignore = ["B008", "E501"]\nextend-ignore = ["B904"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "src" / "router.py").write_text(
+        "def Depends(x):\n    return x\n\ndef endpoint(dep=Depends(1)):\n    return dep\n",
+        encoding="utf-8",
+    )
+    assert _load_project_ruff_ignores(tmp_path) == ["B008", "E501", "B904"]
+
+    if _find_ruff_cmd() is not None:
+        res = run_ruff_gate(tmp_path, targets=["src"], select=["E9", "F821", "B"])
+        assert res.passed is True, res.details

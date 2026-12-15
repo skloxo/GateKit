@@ -263,6 +263,28 @@ def _find_ruff() -> Path | None:
     return Path(found) if found else None
 
 
+def _project_ruff_ignores(cwd: Path, config_file: str | None = None) -> list[str]:
+    try:
+        import tomllib
+    except Exception:
+        return []
+    files = [cwd / config_file] if config_file else [cwd / ".ruff.toml", cwd / "ruff.toml", cwd / "pyproject.toml"]
+    for path in files:
+        if not path.is_file():
+            continue
+        try:
+            doc = tomllib.loads(path.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        sec = (doc.get("tool") or {}).get("ruff") if path.name == "pyproject.toml" else doc
+        if not isinstance(sec, dict):
+            continue
+        lint = sec.get("lint") if isinstance(sec.get("lint"), dict) else {}
+        vals = [str(x).strip() for t in (lint, sec) for k in ("ignore", "extend-ignore") if isinstance(t.get(k), list) for x in t[k] if str(x).strip()]
+        return list(dict.fromkeys(vals))
+    return []
+
+
 def _check_ruff_file(target: Path, cwd: Path, manifest_data: dict[str, Any] | None = None) -> list[str]:
     """Run single-file ruff check (manifest-aware select/ignore/targets) with strict timeout (fail-open)."""
     if target.suffix.lower() != ".py":
@@ -270,42 +292,26 @@ def _check_ruff_file(target: Path, cwd: Path, manifest_data: dict[str, Any] | No
     ruff = _find_ruff()
     if ruff is None:
         return []
-    cfg = _find_manifest_gate_config(manifest_data or {}, "ruff")
-    select = ["E9", "F63", "F7", "F82"]
-    ignore: list[str] = []
-    if cfg is not None:
-        targets = [str(t) for t in (cfg.get("targets") or [])]
-        try:
-            rel = target.relative_to(cwd).as_posix()
-        except ValueError:
-            rel = target.name
-        if targets and not _rel_under_any(rel, targets):
-            return []
-        if isinstance(cfg.get("select"), list) and cfg["select"]:
-            select = [str(s) for s in cfg["select"]]
-        if isinstance(cfg.get("ignore"), list) and cfg["ignore"]:
-            ignore = [str(i) for i in cfg["ignore"]]
-        max_cx = cfg.get("max_complexity")
-    else:
-        max_cx = None
+    cfg = _find_manifest_gate_config(manifest_data or {}, "ruff") or {}
+    targets = [str(t) for t in (cfg.get("targets") or [])]
+    rel = target.relative_to(cwd).as_posix() if cwd in target.parents else target.name
+    if targets and not _rel_under_any(rel, targets):
+        return []
+    select = [str(s) for s in cfg["select"]] if isinstance(cfg.get("select"), list) and cfg["select"] else ["E9", "F63", "F7", "F82"]
+    ignore = [str(i) for i in cfg["ignore"]] if isinstance(cfg.get("ignore"), list) and cfg["ignore"] else []
+    config_file = str(cfg["config_file"]) if cfg.get("config_file") else None
+    max_cx = cfg.get("max_complexity")
+    merged_ignore = list(dict.fromkeys(_project_ruff_ignores(cwd, config_file=config_file) + ignore))
     if max_cx is not None and int(max_cx) > 0 and not any(s.upper() in {"C90", "C901"} for s in select):
         select.append("C901")
     cmd = [str(ruff), "check", "--select", ",".join(select)]
-    if ignore:
-        cmd.extend(["--ignore", ",".join(ignore)])
+    if merged_ignore:
+        cmd.extend(["--ignore", ",".join(merged_ignore)])
     if max_cx is not None and int(max_cx) > 0:
         cmd.extend(["--config", f"lint.mccabe.max-complexity={int(max_cx)}"])
     cmd.extend(["--output-format", "json", "--no-fix", str(target)])
     try:
-        res = subprocess.run(
-            cmd,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=1.5,
-        )
+        res = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1.5)
         raw = res.stdout.strip()
         items = json.loads(raw) if raw.startswith("[") else []
     except Exception:

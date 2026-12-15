@@ -240,3 +240,27 @@ def test_hook_code_bloat_ratchet_and_manifest_ruff_config(tmp_path: Path, monkey
     # Outside scan_dirs / targets -> neither code_bloat nor ruff runs
     ast_guard_hook.handle_post_tool({"conversationId": conv_id, "toolCall": {"name": "edit_file", "arguments": {"Path": str(outside)}}})
     assert ast_guard_hook.handle_pre_invocation({"conversationId": conv_id}) == {}
+
+
+def test_hook_ruff_inherits_pyproject_ignore_without_manifest_duplication(tmp_path: Path, monkeypatch):
+    from gatekit.hooks import ast_guard_hook
+
+    proj = tmp_path / "fastapi_repo"
+    (proj / "src").mkdir(parents=True)
+    (proj / "pyproject.toml").write_text('[tool.ruff.lint]\nignore = ["B008", "E501"]\n', encoding="utf-8")
+    target = proj / "src" / "skills.py"
+    target.write_text("def Depends(x): return x\ndef get_skill(x=Depends(1)): return x\n", encoding="utf-8")
+
+    manifest_data = {"gates": [{"id": "ruff", "builtin": "ruff", "config": {"targets": ["src"], "select": ["E9", "F82", "B"]}}]}
+    seen: list[list[str]] = []
+    monkeypatch.setattr(ast_guard_hook, "_find_ruff", lambda: Path("/usr/bin/ruff"))
+
+    def _fake(cmd, *a, **kw):
+        seen.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(ast_guard_hook.subprocess, "run", _fake)
+    assert ast_guard_hook._check_ruff_file(target, proj, manifest_data) == []
+    assert "--ignore" in seen[0]
+    ign_idx = seen[0].index("--ignore")
+    assert "B008" in seen[0][ign_idx + 1] and "E501" in seen[0][ign_idx + 1]

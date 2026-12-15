@@ -44,6 +44,40 @@ def _filter_changed_py_files(root: Path, scan_dirs: list[Path], *, base_ref: str
     return matched
 
 
+def _load_project_ruff_ignores(root: Path, config_file: str | None = None) -> list[str]:
+    """Read ignore / extend-ignore codes from ruff.toml, .ruff.toml, or pyproject.toml."""
+    try:
+        import tomllib
+    except Exception:
+        return []
+    candidates = [root / config_file] if config_file else [root / ".ruff.toml", root / "ruff.toml", root / "pyproject.toml"]
+    for cand in candidates:
+        if not cand.is_file():
+            continue
+        try:
+            data = tomllib.loads(cand.read_text(encoding="utf-8", errors="replace"))
+        except Exception:
+            continue
+        if cand.name == "pyproject.toml":
+            section = (data.get("tool") or {}).get("ruff")
+            if not isinstance(section, dict):
+                continue
+        else:
+            section = data
+        lint = section.get("lint") if isinstance(section.get("lint"), dict) else {}
+        codes: list[str] = []
+        for src in (lint, section):
+            for key in ("ignore", "extend-ignore"):
+                val = src.get(key)
+                if isinstance(val, list):
+                    for item in val:
+                        s = str(item).strip()
+                        if s and s not in codes:
+                            codes.append(s)
+        return codes
+    return []
+
+
 def run_ruff_gate(
     project_root: Path,
     *,
@@ -102,8 +136,13 @@ def run_ruff_gate(
         if not any(r.upper() in {"C90", "C901"} for r in rules):
             rules.append("C901")
     cmd = [*cmd_base, "check", "--output-format", "json", "--select", ",".join(rules)]
-    if ignore:
-        cmd.extend(["--ignore", ",".join(ignore)])
+    merged_ignore = _load_project_ruff_ignores(root, config_file=config_file)
+    for code in ignore or []:
+        s = str(code).strip()
+        if s and s not in merged_ignore:
+            merged_ignore.append(s)
+    if merged_ignore:
+        cmd.extend(["--ignore", ",".join(merged_ignore)])
     if config_file:
         cmd.extend(["--config", str(root / config_file)])
     if max_complexity is not None and int(max_complexity) > 0:
