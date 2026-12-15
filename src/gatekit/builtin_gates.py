@@ -490,4 +490,16 @@ def resolve_builtin_gate(
             strict=strict,
         )
 
+    if builtin == "import_guard":
+        from .import_guard_gate import run_import_guard_gate
+
+        return lambda ctx: run_import_guard_gate(
+            ctx.repo_root,
+            targets=cfg.get("targets"),
+            python_roots=cfg.get("python_roots"),
+            internal_packages=cfg.get("internal_packages"),
+            exclude=cfg.get("exclude"),
+            ignore_modules=cfg.get("ignore_modules"),
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

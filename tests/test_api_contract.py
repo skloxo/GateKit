@@ -103,3 +103,32 @@ def test_api_contract_handles_openapi_cmd_timeout(tmp_path: Path, monkeypatch):
     assert res.passed is False
     assert seen == [45.0]
     assert "timed out after 45s" in res.summary
+
+
+def test_api_contract_detects_http_method_mismatch(tmp_path: Path):
+    fe = tmp_path / "frontend" / "src"
+    fe.mkdir(parents=True)
+    (fe / "orders.ts").write_text(
+        "export async function run(id: string) {\n"
+        "  await api.get('/api/orders');\n"
+        "  await api.delete('/api/orders');\n"
+        "  await fetch(`/api/orders/${id}`, {\n"
+        "    method: 'PUT',\n"
+        "  });\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    openapi = {
+        "paths": {
+            "/api/orders": {"get": {}, "post": {}},
+            "/api/orders/{id}": {"get": {}, "patch": {}},
+        }
+    }
+    (tmp_path / "openapi.json").write_text(json.dumps(openapi), encoding="utf-8")
+
+    res = run_api_contract_gate(tmp_path, openapi_file="openapi.json")
+    assert res.passed is False
+    assert res.errors == 2
+    assert "method_mismatch=2" in res.summary
+    assert any("[method_mismatch] DELETE /api/orders" in d for d in res.details)
+    assert any("[method_mismatch] PUT /api/orders/{}" in d for d in res.details)

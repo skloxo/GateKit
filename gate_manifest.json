@@ -73,6 +73,16 @@
       }
     },
     {
+      "id": "import_guard",
+      "name": "Internal Python Import Integrity Guard",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "import_guard",
+      "config": {
+        "targets": ["src/gatekit"]
+      }
+    },
+    {
       "id": "vulture",
       "name": "Python Dead-Code Guard (vulture)",
       "tier": "static",
