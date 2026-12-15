@@ -111,7 +111,8 @@
               "shacl",
               "knip",
               "jscpd",
-              "version_ssot"
+              "version_ssot",
+              "changelog_guard"
             ],
             "description": "Built-in GateKit static/audit gate name (mutually exclusive with cmd)."
           },

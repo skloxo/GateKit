@@ -416,4 +416,24 @@ def resolve_builtin_gate(
             targets=cfg.get("targets"),
         )
 
+    if builtin == "changelog_guard":
+        from .changelog_guard_gate import run_changelog_guard_gate
+
+        return lambda ctx: run_changelog_guard_gate(
+            ctx.repo_root,
+            changelog_path=str(cfg.get("changelog_path", "CHANGELOG.md")),
+            since_version=cfg.get("since_version"),
+            require_current_version=bool(cfg.get("require_current_version", False)),
+            require_title=bool(cfg.get("require_title", False)),
+            title_max_len=int(cfg["title_max_len"]) if cfg.get("title_max_len") is not None else None,
+            min_items=int(cfg.get("min_items", 1)),
+            max_items=int(cfg["max_items"]) if cfg.get("max_items") is not None else None,
+            item_max_len=int(cfg["item_max_len"]) if cfg.get("item_max_len") is not None else None,
+            section_max_len=int(cfg["section_max_len"]) if cfg.get("section_max_len") is not None else None,
+            plain_language=bool(cfg.get("plain_language", False)),
+            forbidden_terms=cfg.get("forbidden_terms"),
+            forbid_patterns=cfg.get("forbid_patterns"),
+            extra_text_fields=cfg.get("extra_text_fields"),
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

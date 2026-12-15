@@ -16,7 +16,7 @@ SUPPORTED_BUILTINS = frozenset(
     {
         "code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl",
         "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip",
-        "ruff", "deptry", "schemathesis", "mutation", "version_ssot",
+        "ruff", "deptry", "schemathesis", "mutation", "version_ssot", "changelog_guard",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
