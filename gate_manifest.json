@@ -47,7 +47,7 @@
       "builtin": "ruff",
       "config": {
         "targets": ["src", "tests"],
-        "select": ["E9", "F63", "F7", "F82", "F811", "B"]
+        "select": ["E9", "F63", "F7", "F82", "F811", "B", "S113"]
       }
     },
     {

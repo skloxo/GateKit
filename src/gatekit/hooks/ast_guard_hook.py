@@ -285,9 +285,16 @@ def _check_ruff_file(target: Path, cwd: Path, manifest_data: dict[str, Any] | No
             select = [str(s) for s in cfg["select"]]
         if isinstance(cfg.get("ignore"), list) and cfg["ignore"]:
             ignore = [str(i) for i in cfg["ignore"]]
+        max_cx = cfg.get("max_complexity")
+    else:
+        max_cx = None
+    if max_cx is not None and int(max_cx) > 0 and not any(s.upper() in {"C90", "C901"} for s in select):
+        select.append("C901")
     cmd = [str(ruff), "check", "--select", ",".join(select)]
     if ignore:
         cmd.extend(["--ignore", ",".join(ignore)])
+    if max_cx is not None and int(max_cx) > 0:
+        cmd.extend(["--config", f"lint.mccabe.max-complexity={int(max_cx)}"])
     cmd.extend(["--output-format", "json", "--no-fix", str(target)])
     try:
         res = subprocess.run(

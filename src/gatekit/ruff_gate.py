@@ -51,6 +51,7 @@ def run_ruff_gate(
     select: list[str] | None = None,
     ignore: list[str] | None = None,
     config_file: str | None = None,
+    max_complexity: int | None = None,
     changed_only: bool = False,
     base_ref: str | None = None,
     strict: bool = False,
@@ -97,11 +98,16 @@ def run_ruff_gate(
             scan_paths = changed_py
 
     rules = list(select) if select else list(DEFAULT_RUFF_SELECT)
+    if max_complexity is not None and int(max_complexity) > 0:
+        if not any(r.upper() in {"C90", "C901"} for r in rules):
+            rules.append("C901")
     cmd = [*cmd_base, "check", "--output-format", "json", "--select", ",".join(rules)]
     if ignore:
         cmd.extend(["--ignore", ",".join(ignore)])
     if config_file:
         cmd.extend(["--config", str(root / config_file)])
+    if max_complexity is not None and int(max_complexity) > 0:
+        cmd.extend(["--config", f"lint.mccabe.max-complexity={int(max_complexity)}"])
     cmd.extend(str(d) for d in scan_paths)
 
     res = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)

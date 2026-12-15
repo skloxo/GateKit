@@ -371,6 +371,7 @@ def resolve_builtin_gate(
             select=cfg.get("select"),
             ignore=cfg.get("ignore"),
             config_file=cfg.get("config_file"),
+            max_complexity=int(cfg["max_complexity"]) if cfg.get("max_complexity") is not None else None,
             changed_only=bool(cfg.get("changed_only", False)),
             base_ref=cfg.get("base_ref"),
             strict=strict,

@@ -119,3 +119,39 @@ def test_ruff_changed_only_zero_changed_files_passes_without_skip(tmp_path: Path
     assert res.passed is True
     assert res.skipped is False
     assert "0 changed .py" in res.summary
+
+
+def test_universal_preset_catches_urlopen_without_timeout_and_allows_timeout(tmp_path: Path):
+    if find_tool_binary("ast-grep", "ast-grep", "AST_GREP_BIN") is None:
+        pytest.skip("ast-grep binary not installed")
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "net.py").write_text(
+        "import urllib.request\n"
+        "def bad(url):\n"
+        "    return urllib.request.urlopen(url)\n"
+        "def good(url):\n"
+        "    return urllib.request.urlopen(url, timeout=5)\n",
+        encoding="utf-8",
+    )
+    res = run_ast_grep_gate(tmp_path, targets=["src"], preset="universal")
+    assert res.passed is False
+    assert res.errors == 1
+    assert any("no-py-urlopen-without-timeout" in d and ":3" in d for d in res.details)
+
+
+def test_ruff_max_complexity_passes_mccabe_config_and_enables_c901(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "cx.py").write_text("def f(x):\n    return x\n", encoding="utf-8")
+
+    seen_cmds: list[list[str]] = []
+    monkeypatch.setattr("gatekit.ruff_gate._find_ruff_cmd", lambda: ["ruff"])
+    monkeypatch.setattr(
+        "gatekit.ruff_gate.subprocess.run",
+        lambda cmd, **kw: (seen_cmds.append(list(cmd)) or subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")),
+    )
+    res = run_ruff_gate(tmp_path, targets=["src"], select=["E9", "S113"], max_complexity=10)
+    assert res.passed is True
+    assert "--select" in seen_cmds[0] and "C901" in seen_cmds[0][seen_cmds[0].index("--select") + 1]
+    assert "lint.mccabe.max-complexity=10" in seen_cmds[0]

@@ -1,0 +1,14 @@
+id: no-py-urlopen-without-timeout
+language: python
+severity: error
+message: Always pass an explicit `timeout=` to `urlopen(...)` to prevent indefinite network hangs.
+rule:
+  all:
+    - any:
+        - pattern: urllib.request.urlopen($$$ARGS)
+        - pattern: urlopen($$$ARGS)
+    - not:
+        has:
+          stopBy: end
+          kind: keyword_argument
+          regex: '^timeout\s*='
