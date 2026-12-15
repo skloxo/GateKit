@@ -171,8 +171,12 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                     raise ManifestError(f"gates[{idx}].config.{req_key} must be a non-empty string")
             if builtin == "smoke_roundtrip":
                 scmd = config_raw.get("smoke_cmd")
-                if not isinstance(scmd, list) or not scmd or not all(isinstance(x, str) and x for x in scmd):
+                sweep = bool(config_raw.get("openapi_get_sweep", False))
+                has_scmd = isinstance(scmd, list) and bool(scmd) and all(isinstance(x, str) and x for x in scmd)
+                if not has_scmd and not sweep:
                     raise ManifestError(f"gates[{idx}].config.smoke_cmd must be a non-empty list of strings")
+                if sweep and not (config_raw.get("base_url") or config_raw.get("health_url")):
+                    raise ManifestError(f"gates[{idx}].config.openapi_get_sweep requires base_url or health_url")
             config = dict(config_raw)
             default_tier = "static"
 

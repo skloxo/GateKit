@@ -344,7 +344,7 @@ def resolve_builtin_gate(
 
         return lambda ctx: run_smoke_roundtrip(
             ctx.repo_root,
-            smoke_cmd=list(cfg["smoke_cmd"]),
+            smoke_cmd=list(cfg["smoke_cmd"]) if cfg.get("smoke_cmd") else None,
             setup_cmd=list(cfg["setup_cmd"]) if cfg.get("setup_cmd") else None,
             server_cmd=list(cfg["server_cmd"]) if cfg.get("server_cmd") else None,
             health_url=cfg.get("health_url"),
@@ -352,6 +352,14 @@ def resolve_builtin_gate(
             cwd=str(cfg.get("cwd", ".")),
             startup_timeout_s=float(cfg.get("startup_timeout_s", 15.0)),
             timeout_s=float(cfg.get("timeout_s", 60.0)),
+            openapi_get_sweep=bool(cfg.get("openapi_get_sweep", False)),
+            base_url=cfg.get("base_url"),
+            openapi_path=str(cfg.get("openapi_path", "/openapi.json")),
+            auth_header_env=cfg.get("auth_header_env"),
+            exclude_paths=list(cfg["exclude_paths"]) if cfg.get("exclude_paths") else None,
+            max_endpoints=int(cfg.get("max_endpoints", 100)),
+            per_request_timeout_s=float(cfg.get("per_request_timeout_s", 5.0)),
+            allow_remote=bool(cfg.get("allow_remote", False)),
         )
 
     if builtin == "ruff":
