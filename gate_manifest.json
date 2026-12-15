@@ -83,6 +83,19 @@
       }
     },
     {
+      "id": "arch_guard",
+      "name": "Architecture Circular Import Guard",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "arch_guard",
+      "config": {
+        "engine": "python_ast",
+        "targets": ["src/gatekit"],
+        "check_circular": true,
+        "max_cycles": 1
+      }
+    },
+    {
       "id": "vulture",
       "name": "Python Dead-Code Guard (vulture)",
       "tier": "static",

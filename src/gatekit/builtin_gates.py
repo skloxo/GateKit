@@ -514,4 +514,23 @@ def resolve_builtin_gate(
             ignore_modules=cfg.get("ignore_modules"),
         )
 
+    if builtin == "arch_guard":
+        from .arch_guard_gate import run_arch_guard_gate
+
+        return lambda ctx: run_arch_guard_gate(
+            ctx.repo_root,
+            engine=str(cfg.get("engine", "auto")),
+            targets=cfg.get("targets"),
+            python_roots=cfg.get("python_roots"),
+            cwd=str(cfg.get("cwd", ".")),
+            config_file=cfg.get("config_file"),
+            check_circular=bool(cfg.get("check_circular", True)),
+            max_cycles=int(cfg.get("max_cycles", 0)),
+            max_fan_out=int(cfg["max_fan_out"]) if cfg.get("max_fan_out") is not None else None,
+            ignore_fan_out=cfg.get("ignore_fan_out"),
+            forbidden_edges=cfg.get("forbidden_edges"),
+            strict=strict,
+            timeout_s=float(cfg.get("timeout_s", 60.0)),
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")
