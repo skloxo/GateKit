@@ -533,4 +533,14 @@ def resolve_builtin_gate(
             timeout_s=float(cfg.get("timeout_s", 60.0)),
         )
 
+    if builtin == "openapi_breaking":
+        from .openapi_breaking_gate import run_openapi_breaking_gate
+
+        return lambda ctx: run_openapi_breaking_gate(
+            ctx.repo_root, engine=str(cfg.get("engine", "auto")), openapi_file=cfg.get("openapi_file"),
+            openapi_cmd=cfg.get("openapi_cmd"), base_file=cfg.get("base_file"), base_cmd=cfg.get("base_cmd"),
+            base_ref=cfg.get("base_ref"), ignore_checks=cfg.get("ignore_checks"),
+            fail_on=str(cfg.get("fail_on", "ERR")), strict=strict, timeout_s=float(cfg.get("timeout_s", 60.0)),
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")
