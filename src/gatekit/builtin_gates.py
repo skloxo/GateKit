@@ -545,4 +545,23 @@ def resolve_builtin_gate(
             fail_on=str(cfg.get("fail_on", "ERR")), strict=strict, timeout_s=float(cfg.get("timeout_s", 60.0)),
         )
 
+    if builtin == "orphan_script_guard":
+        from .orphan_guard_gate import run_orphan_script_gate
+
+        return lambda ctx: run_orphan_script_gate(
+            ctx.repo_root, scan_dirs=cfg.get("scan_dirs"), extensions=cfg.get("extensions"),
+            allowlist=cfg.get("allowlist"), one_off_patterns=cfg.get("one_off_patterns"),
+            one_off_max_age_days=int(cfg.get("one_off_max_age_days", 14)),
+            max_count=int(cfg["max_count"]) if cfg.get("max_count") is not None else None,
+            ratchet=cfg.get("ratchet"),
+        )
+
+    if builtin == "orphan_table_guard":
+        from .orphan_guard_gate import run_orphan_table_gate
+
+        return lambda ctx: run_orphan_table_gate(
+            ctx.repo_root, db_path=str(cfg["db_path"]), code_dirs=cfg.get("code_dirs"),
+            allowlist=cfg.get("allowlist"), strict=strict,
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")

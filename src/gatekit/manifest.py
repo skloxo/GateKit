@@ -18,12 +18,14 @@ SUPPORTED_BUILTINS = frozenset(
         "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip",
         "ruff", "deptry", "schemathesis", "mutation", "version_ssot", "changelog_guard", "shared_registry",
         "anti_fake_data", "alembic_dry_run", "import_guard", "arch_guard", "openapi_breaking",
+        "orphan_script_guard", "orphan_table_guard",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
     "i18n_parity": ("primary_file", "secondary_file"),
     "shacl": ("data_ttl", "shapes_ttl"),
     "schemathesis": ("schema",),
+    "orphan_table_guard": ("db_path",),
 }
 
 
