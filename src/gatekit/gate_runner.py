@@ -15,12 +15,24 @@ from typing import Any, Callable
 TIER_ORDER = ("static", "heavy", "e2e", "perf")
 
 
-def recommended_pytest_workers(parallel: bool = True) -> int:
-    """Throttle pytest-xdist workers to avoid spawn overhead and CPU thrashing on high-core hosts."""
+def recommended_pytest_workers(
+    parallel: bool = True,
+    *,
+    concurrent_gates: int = 1,
+    max_workers_cap: int | None = None,
+) -> int:
+    """Throttle pytest-xdist workers across concurrent gates to prevent CPU thrashing."""
     cpus = os.cpu_count() or 4
+    gates = max(1, int(concurrent_gates))
+    if max_workers_cap is not None:
+        cap = max(1, int(max_workers_cap))
+        per_gate = max(2, cpus // gates) if gates > 1 else max(1, cpus)
+        return min(cap, per_gate)
     if parallel:
-        workers = max(2, cpus // 2)
-        return min(4, workers) if sys.platform == "win32" else min(8, workers)
+        base_budget = max(2, cpus // 2)
+        platform_cap = 4 if sys.platform == "win32" else 8
+        total_budget = min(platform_cap, base_budget)
+        return max(2, total_budget // gates) if gates > 1 else total_budget
     workers = max(1, cpus)
     return min(6, workers) if sys.platform == "win32" else min(16, workers)
 
@@ -60,6 +72,8 @@ class GateSpec:
     isolated_pytest_cache: bool = False
     isolated_hypothesis: bool = False
     auto_pytest_xdist: bool = False
+    xdist_workers: int | str | None = None
+    xdist_max_workers: int | None = None
     wsl_ext4: dict[str, Any] | None = None
     timeout_s: float = 600.0
 
@@ -90,6 +104,8 @@ class GateSpec:
             isolated_pytest_cache=bool(raw.get("isolated_pytest_cache", False)),
             isolated_hypothesis=bool(raw.get("isolated_hypothesis", False)),
             auto_pytest_xdist=bool(raw.get("auto_pytest_xdist", False)),
+            xdist_workers=raw.get("xdist_workers"),
+            xdist_max_workers=int(raw["xdist_max_workers"]) if raw.get("xdist_max_workers") is not None else None,
             wsl_ext4=dict(raw["wsl_ext4"]) if isinstance(raw.get("wsl_ext4"), dict) else None,
             timeout_s=float(raw.get("timeout_s", 600.0)),
         )
@@ -144,6 +160,8 @@ def _build_gate_runtime(
     spec: GateSpec,
     repo_root: Path,
     tmp_root: Path,
+    *,
+    concurrent_xdist_gates: int = 1,
 ) -> tuple[GateRunContext, list[str] | None, dict[str, str]]:
     repo_root = Path(repo_root).resolve()
     safe_id = re.sub(r"[^a-zA-Z0-9_.-]+", "_", spec.id)
@@ -179,10 +197,19 @@ def _build_gate_runtime(
             hypothesis_dir.mkdir(parents=True, exist_ok=True)
             injected_env["HYPOTHESIS_DATABASE_DIRECTORY"] = str(hypothesis_dir)
 
-    if spec.auto_pytest_xdist and cmd_exec is not None and not is_wsl_cmd:
+    want_xdist = spec.auto_pytest_xdist or spec.xdist_workers is not None
+    if want_xdist and cmd_exec is not None and not is_wsl_cmd:
         has_n = "-n" in cmd_exec or any(a.startswith(("-n=", "--numprocesses")) for a in cmd_exec)
         if not has_n and importlib.util.find_spec("xdist") is not None:
-            cmd_exec.extend(["-n", str(recommended_pytest_workers(parallel=True))])
+            if isinstance(spec.xdist_workers, int) and not isinstance(spec.xdist_workers, bool) and spec.xdist_workers >= 1:
+                workers = spec.xdist_workers
+            else:
+                workers = recommended_pytest_workers(
+                    parallel=True,
+                    concurrent_gates=concurrent_xdist_gates,
+                    max_workers_cap=spec.xdist_max_workers,
+                )
+            cmd_exec.extend(["-n", str(workers)])
 
     if spec.wsl_ext4 and cmd_exec is not None and not is_wsl_cmd:
         from .wsl_ext4_runner import build_wsl_ext4_command
@@ -208,8 +235,16 @@ def _build_gate_runtime(
     return ctx, cmd_exec, injected_env
 
 
-def _execute_single_gate(spec: GateSpec, repo_root: Path, tmp_root: Path) -> GateResult:
-    ctx, cmd_exec, injected_env = _build_gate_runtime(spec, repo_root, tmp_root)
+def _execute_single_gate(
+    spec: GateSpec,
+    repo_root: Path,
+    tmp_root: Path,
+    *,
+    concurrent_xdist_gates: int = 1,
+) -> GateResult:
+    ctx, cmd_exec, injected_env = _build_gate_runtime(
+        spec, repo_root, tmp_root, concurrent_xdist_gates=concurrent_xdist_gates
+    )
     t0 = time.monotonic()
 
     if spec.fn is not None:

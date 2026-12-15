@@ -96,6 +96,8 @@ def _run_tier_dag(
     pending: list[GateSpec] = list(tier_specs)
     running: dict[Future[GateResult], GateSpec] = {}
     active_locks: set[str] = set()
+    xdist_count = sum(1 for s in tier_specs if s.auto_pytest_xdist or s.xdist_workers == "auto")
+    concurrent_xdist_gates = max(1, min(max_workers, xdist_count))
 
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         while pending or running:
@@ -126,7 +128,13 @@ def _run_tier_dag(
                 gate_locks = set(spec.locks)
                 if len(running) < max_workers and gate_locks.isdisjoint(active_locks):
                     active_locks.update(gate_locks)
-                    fut = pool.submit(_execute_single_gate, spec, repo_root, tmp_root)
+                    fut = pool.submit(
+                        _execute_single_gate,
+                        spec,
+                        repo_root,
+                        tmp_root,
+                        concurrent_xdist_gates=concurrent_xdist_gates,
+                    )
                     running[fut] = spec
                     progressed = True
                 else:

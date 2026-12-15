@@ -198,6 +198,21 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
         ):
             raise ManifestError(f"gates[{idx}].env must be a string->string object")
 
+        raw_xw = g.get("xdist_workers")
+        xdist_workers: int | str | None = None
+        if raw_xw is not None:
+            if raw_xw == "auto":
+                xdist_workers = "auto"
+            elif not isinstance(raw_xw, bool) and isinstance(raw_xw, int) and raw_xw >= 1:
+                xdist_workers = raw_xw
+            else:
+                raise ManifestError(f"gate {gid!r}: xdist_workers must be a positive integer or 'auto'")
+        raw_xcap = g.get("xdist_max_workers")
+        xdist_max_workers: int | None = None
+        if raw_xcap is not None:
+            if isinstance(raw_xcap, bool) or not isinstance(raw_xcap, int) or raw_xcap < 1:
+                raise ManifestError(f"gate {gid!r}: xdist_max_workers must be a positive integer")
+            xdist_max_workers = raw_xcap
         gates.append(
             {
                 "id": gid,
@@ -214,6 +229,8 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "isolated_pytest_cache": bool(g.get("isolated_pytest_cache", False)),
                 "isolated_hypothesis": bool(g.get("isolated_hypothesis", False)),
                 "auto_pytest_xdist": bool(g.get("auto_pytest_xdist", False)),
+                "xdist_workers": xdist_workers,
+                "xdist_max_workers": xdist_max_workers,
                 "wsl_ext4": dict(g["wsl_ext4"]) if isinstance(g.get("wsl_ext4"), dict) else None,
                 "timeout_s": float(g.get("timeout_s", 600.0)),
                 "optional": bool(g.get("optional", tier in ("e2e", "perf") or builtin == "mutation")),

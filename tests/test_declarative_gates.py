@@ -347,6 +347,43 @@ def test_recommended_pytest_workers_caps_high_core_hosts(monkeypatch: pytest.Mon
     monkeypatch.setattr("gatekit.gate_runner.sys.platform", "linux")
     assert recommended_pytest_workers(parallel=True) == 8
     assert recommended_pytest_workers(parallel=False) == 16
+    assert recommended_pytest_workers(parallel=True, concurrent_gates=2) == 4
+    assert recommended_pytest_workers(parallel=True, concurrent_gates=2, max_workers_cap=10) == 10
+
+    monkeypatch.setattr("gatekit.gate_runner.os.cpu_count", lambda: 20)
+    monkeypatch.setattr("gatekit.gate_runner.sys.platform", "win32")
+    assert recommended_pytest_workers(parallel=True, concurrent_gates=2) == 2
+    assert recommended_pytest_workers(parallel=True, concurrent_gates=2, max_workers_cap=8) == 8
+    assert recommended_pytest_workers(parallel=True, concurrent_gates=3, max_workers_cap=10) == 6
+
+
+def test_xdist_workers_and_scheduler_tier_budgeting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from gatekit.gate_runner import GateSpec, _build_gate_runtime
+    from gatekit.scheduler import run_gates_parallel
+
+    monkeypatch.setattr("gatekit.gate_runner.os.cpu_count", lambda: 20)
+    monkeypatch.setattr("gatekit.gate_runner.sys.platform", "win32")
+    monkeypatch.setattr("gatekit.gate_runner.importlib.util.find_spec", lambda name: object() if name == "xdist" else None)
+
+    spec_fixed = GateSpec(id="pt_fixed", cmd=["python", "-m", "pytest", "tests"], xdist_workers=7)
+    _, cmd_fixed, _ = _build_gate_runtime(spec_fixed, tmp_path, tmp_path / "t1")
+    assert cmd_fixed is not None and cmd_fixed[-2:] == ["-n", "7"]
+
+    spec_cap = GateSpec(
+        id="pt_cap",
+        cmd=["python", "-m", "pytest", "tests"],
+        auto_pytest_xdist=True,
+        xdist_max_workers=10,
+    )
+    _, cmd_cap, _ = _build_gate_runtime(spec_cap, tmp_path, tmp_path / "t2", concurrent_xdist_gates=2)
+    assert cmd_cap is not None and cmd_cap[-2:] == ["-n", "10"]
+
+    g1 = GateSpec(id="p1", tier="heavy", cmd=["python", "-c", "print('ok')"], auto_pytest_xdist=True)
+    g2 = GateSpec(id="p2", tier="heavy", cmd=["python", "-c", "print('ok')"], auto_pytest_xdist=True)
+    sched = run_gates_parallel([g1, g2], tmp_path, max_workers=4)
+    assert sched.all_passed is True
+    for r in sched.results:
+        assert r.cmd_executed is not None and r.cmd_executed[-2:] == ["-n", "2"]
 
 
 def test_vulture_builtin_gate_resolves_and_forwards_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
