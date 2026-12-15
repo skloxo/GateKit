@@ -171,3 +171,72 @@ def test_hook_shared_registry_and_single_file_ruff_with_sharded_telemetry(tmp_pa
     assert row["project"] == "demo-proj"
     assert row["passed"] is False
     assert row["gates_failed"] == 2
+
+
+def test_hook_code_bloat_ratchet_and_manifest_ruff_config(tmp_path: Path, monkeypatch):
+    from gatekit.hooks import ast_guard_hook
+
+    proj = tmp_path / "repo_bloat"
+    (proj / "src").mkdir(parents=True)
+    (proj / "tests").mkdir(parents=True)
+    (proj / "bloat_ratchet.json").write_text(json.dumps({"src/legacy.py": 12}), encoding="utf-8")
+    (proj / "gate_manifest.json").write_text(
+        json.dumps({
+            "project": {"name": "bloat-proj"},
+            "gates": [
+                {
+                    "id": "code_bloat",
+                    "builtin": "code_bloat",
+                    "config": {"scan_dirs": ["src"], "hard_cap": 5, "ratchet": "bloat_ratchet.json"},
+                },
+                {
+                    "id": "ruff",
+                    "builtin": "ruff",
+                    "config": {"targets": ["src"], "select": ["E9", "F82", "B", "S"], "ignore": ["B008"]},
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    # 1. File over hard_cap (8 > 5) without ratchet -> blocked
+    bloated = proj / "src" / "big.py"
+    bloated.write_text("\n".join(f"x_{i} = {i}" for i in range(8)) + "\n", encoding="utf-8")
+    # 2. Legacy ratcheted file (10 <= 12) -> allowed; once bumped to 13 -> blocked
+    legacy = proj / "src" / "legacy.py"
+    legacy.write_text("\n".join(f"y_{i} = {i}" for i in range(10)) + "\n", encoding="utf-8")
+    # 3. File outside targets ("tests/") -> skipped by both code_bloat and ruff
+    outside = proj / "tests" / "test_big.py"
+    outside.write_text("\n".join(f"z_{i} = {i}" for i in range(10)) + "\n", encoding="utf-8")
+
+    seen_cmds: list[list[str]] = []
+    monkeypatch.setattr(ast_guard_hook, "_find_ruff", lambda: Path("/usr/bin/ruff"))
+
+    def _fake_run(cmd, *a, **kw):
+        seen_cmds.append(list(cmd))
+        return subprocess.CompletedProcess(
+            cmd, 1,
+            stdout=json.dumps([{"code": "B006", "message": "Mutable default arg", "location": {"row": 1}}]),
+            stderr="",
+        )
+
+    monkeypatch.setattr(ast_guard_hook.subprocess, "run", _fake_run)
+
+    conv_id = f"hook-791-{tmp_path.name}"
+    ast_guard_hook.handle_post_tool({"conversationId": conv_id, "toolCall": {"name": "edit_file", "arguments": {"Path": str(bloated)}}})
+    out = ast_guard_hook.handle_pre_invocation({"conversationId": conv_id})
+    msg = ((out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage", "")
+    assert "[code_bloat] big.py:8" in msg
+    assert "[ruff:B006]" in msg
+    assert "--select" in seen_cmds[0] and "E9,F82,B,S" in seen_cmds[0]
+    assert "--ignore" in seen_cmds[0] and "B008" in seen_cmds[0]
+
+    # Ratcheted file within limit -> no code_bloat hit
+    seen_cmds.clear()
+    monkeypatch.setattr(ast_guard_hook.subprocess, "run", lambda cmd, *a, **kw: subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr=""))
+    ast_guard_hook.handle_post_tool({"conversationId": conv_id, "toolCall": {"name": "edit_file", "arguments": {"Path": str(legacy)}}})
+    assert ast_guard_hook.handle_pre_invocation({"conversationId": conv_id}) == {}
+
+    # Outside scan_dirs / targets -> neither code_bloat nor ruff runs
+    ast_guard_hook.handle_post_tool({"conversationId": conv_id, "toolCall": {"name": "edit_file", "arguments": {"Path": str(outside)}}})
+    assert ast_guard_hook.handle_pre_invocation({"conversationId": conv_id}) == {}

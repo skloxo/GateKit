@@ -34,6 +34,75 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".css"})
 PATH_KEYS = ("Path", "TargetFile", "AbsolutePath", "path", "file_path", "target_file")
 MAX_FINDINGS = 3
 MAX_MSG_CHARS = 480
+DEFAULT_BLOAT_EXCLUDED = frozenset({
+    "init_db.py", "database.py", "types.ts", "openapi.d.ts",
+    "index.ts", "package-lock.json", "vite-env.d.ts", "conftest.py",
+})
+DEFAULT_BLOAT_SKIP_PARTS = frozenset({"i18n", "__pycache__", "node_modules", "dist"})
+
+
+def _find_manifest_gate_config(manifest_data: dict[str, Any], builtin_name: str) -> dict[str, Any] | None:
+    for gate in manifest_data.get("gates") or []:
+        if isinstance(gate, dict) and gate.get("builtin") == builtin_name:
+            cfg = gate.get("config")
+            return cfg if isinstance(cfg, dict) else {}
+    return None
+
+
+def _rel_under_any(rel: str, prefixes: list[str]) -> bool:
+    if not prefixes:
+        return True
+    for raw in prefixes:
+        p = str(raw).replace("\\", "/").strip("/")
+        if p in {"", "."} or rel == p or rel.startswith(p + "/"):
+            return True
+    return False
+
+
+def _check_code_bloat_file(target: Path, manifest_path: Path, manifest_data: dict[str, Any]) -> list[str]:
+    """Check single edited file against manifest `code_bloat` hard_cap + optional ratchet (~0.5ms)."""
+    if target.suffix.lower() not in {".py", ".ts", ".tsx"}:
+        return []
+    cfg = _find_manifest_gate_config(manifest_data, "code_bloat")
+    if cfg is None:
+        return []
+    try:
+        rel = target.relative_to(manifest_path.parent).as_posix()
+    except ValueError:
+        return []
+    scan_dirs = [str(d) for d in (cfg.get("scan_dirs") or [])]
+    if not _rel_under_any(rel, scan_dirs):
+        return []
+    excl = set(cfg.get("excluded_names") or DEFAULT_BLOAT_EXCLUDED)
+    skip_parts = set(cfg.get("skip_parts") or DEFAULT_BLOAT_SKIP_PARTS)
+    if target.name in excl or any(part in skip_parts for part in target.parts):
+        return []
+    hard_cap = int(cfg.get("hard_cap", 300))
+    try:
+        cnt = sum(1 for ln in target.read_text(encoding="utf-8", errors="ignore").splitlines() if ln.strip())
+    except OSError:
+        return []
+    if cnt <= hard_cap:
+        return []
+    ratchet = cfg.get("ratchet")
+    allowed: int | None = None
+    if isinstance(ratchet, dict) and rel in ratchet:
+        allowed = int(ratchet[rel])
+    elif isinstance(ratchet, str) and ratchet.strip():
+        rpath = Path(ratchet)
+        if not rpath.is_absolute():
+            rpath = manifest_path.parent / rpath
+        rmap = _read_json_safe(rpath)
+        if rel in rmap:
+            try:
+                allowed = int(rmap[rel])
+            except (TypeError, ValueError):
+                allowed = None
+    if allowed is None:
+        return [f"[code_bloat] {target.name}:{cnt} -> {cnt} lines exceeds hard_cap {hard_cap}"]
+    if cnt > allowed:
+        return [f"[code_bloat] {target.name}:{cnt} -> {cnt} lines exceeds ratchet {allowed}"]
+    return []
 
 
 def _emit(payload: dict[str, Any]) -> None:
@@ -194,16 +263,35 @@ def _find_ruff() -> Path | None:
     return Path(found) if found else None
 
 
-def _check_ruff_file(target: Path, cwd: Path) -> list[str]:
-    """Run single-file ruff critical check (E9/F63/F7/F82) with strict timeout (fail-open)."""
+def _check_ruff_file(target: Path, cwd: Path, manifest_data: dict[str, Any] | None = None) -> list[str]:
+    """Run single-file ruff check (manifest-aware select/ignore/targets) with strict timeout (fail-open)."""
     if target.suffix.lower() != ".py":
         return []
     ruff = _find_ruff()
     if ruff is None:
         return []
+    cfg = _find_manifest_gate_config(manifest_data or {}, "ruff")
+    select = ["E9", "F63", "F7", "F82"]
+    ignore: list[str] = []
+    if cfg is not None:
+        targets = [str(t) for t in (cfg.get("targets") or [])]
+        try:
+            rel = target.relative_to(cwd).as_posix()
+        except ValueError:
+            rel = target.name
+        if targets and not _rel_under_any(rel, targets):
+            return []
+        if isinstance(cfg.get("select"), list) and cfg["select"]:
+            select = [str(s) for s in cfg["select"]]
+        if isinstance(cfg.get("ignore"), list) and cfg["ignore"]:
+            ignore = [str(i) for i in cfg["ignore"]]
+    cmd = [str(ruff), "check", "--select", ",".join(select)]
+    if ignore:
+        cmd.extend(["--ignore", ",".join(ignore)])
+    cmd.extend(["--output-format", "json", "--no-fix", str(target)])
     try:
         res = subprocess.run(
-            [str(ruff), "check", "--select", "E9,F63,F7,F82", "--output-format", "json", "--no-fix", str(target)],
+            cmd,
             cwd=str(cwd),
             capture_output=True,
             text=True,
@@ -292,17 +380,6 @@ def _record_hook_metric(
         pass
 
 
-def _project_name_from_manifest(manifest_path: Path | None, fallback: str) -> str:
-    if manifest_path is None:
-        return fallback
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-        name = str((data.get("project") or {}).get("name") or "").strip()
-        return name or fallback
-    except Exception:
-        return fallback
-
-
 def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
     target = _extract_edited_path(payload)
     if target is None or not target.is_file() or target.suffix.lower() not in CODE_SUFFIXES:
@@ -314,7 +391,8 @@ def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
         return {}
 
     root_dir = manifest_path.parent if manifest_path is not None else cfg.parent
-    project_name = _project_name_from_manifest(manifest_path, root_dir.name)
+    manifest_data = _read_json_safe(manifest_path) if manifest_path is not None else {}
+    project_name = str((manifest_data.get("project") or {}).get("name") or "").strip() or root_dir.name
     errs: list[str] = []
     ran_any = False
     t0 = time.perf_counter()
@@ -351,9 +429,14 @@ def handle_post_tool(payload: dict[str, Any]) -> dict[str, Any]:
             errs.append(hit)
             if len(errs) >= MAX_FINDINGS:
                 break
+        if len(errs) < MAX_FINDINGS:
+            for hit in _check_code_bloat_file(resolved, manifest_path, manifest_data):
+                errs.append(hit)
+                if len(errs) >= MAX_FINDINGS:
+                    break
 
     if resolved.suffix.lower() == ".py" and len(errs) < MAX_FINDINGS:
-        ruff_hits = _check_ruff_file(resolved, root_dir)
+        ruff_hits = _check_ruff_file(resolved, root_dir, manifest_data)
         if ruff_hits:
             ran_any = True
             for hit in ruff_hits:
