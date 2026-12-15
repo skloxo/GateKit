@@ -252,6 +252,32 @@ def _summarize_gate_profiles(ordered: list[dict[str, Any]]) -> list[dict[str, An
     return profiles
 
 
+def _find_active_frequent_skips(records: list[dict[str, Any]]) -> list[tuple[str, int]]:
+    """Return unrecovered frequent-skip gates (>=3 non-cascading skips, <2 recent consecutive runs per shard/project)."""
+    history: dict[tuple[str, str, str], list[bool]] = {}
+    ordered = sorted(records, key=lambda r: str(r.get("ts") or ""))
+    for row in ordered:
+        shard = str(row.get("_shard") or "default")
+        proj = str(row.get("project") or "unknown")
+        skipped = {str(g) for g in (row.get("skipped_gates") or [])}
+        for gid in skipped:
+            if not _is_cascading_skip(row, gid):
+                history.setdefault((shard, proj, gid), []).append(False)
+        gd = row.get("gate_durations")
+        ran = ({str(k) for k in gd.keys()} if isinstance(gd, dict) else set()) | {
+            str(g) for g in (row.get("failed_gates") or [])
+        }
+        for gid in ran - skipped:
+            history.setdefault((shard, proj, gid), []).append(True)
+    active: Counter[str] = Counter()
+    for (_shard, _proj, gid), events in history.items():
+        skips = events.count(False)
+        recovered = len(events) >= 2 and events[-1] is True and events[-2] is True
+        if skips >= 3 and not recovered:
+            active[gid] += skips
+    return active.most_common(5)
+
+
 def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute high-signal threshold alerts for GateKit evolution and target project health."""
     for_gatekit: list[dict[str, Any]] = []
@@ -286,14 +312,13 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
         elif cmd not in {"hook"}:
             by_proj_runs.setdefault(proj, []).append(r)
 
-    # 1. Frequent SKIP gates (>= 3)
-    for gate, cnt in skip_counts.most_common(5):
-        if cnt >= 3:
-            for_gatekit.append({
-                "type": "frequent_skip",
-                "target": gate,
-                "message": f"Gate `{gate}` was skipped {cnt} times (check optional binary installation).",
-            })
+    # 1. Frequent SKIP gates (>= 3 unrecovered non-cascading skips on any shard/project)
+    for gate, cnt in _find_active_frequent_skips(records):
+        for_gatekit.append({
+            "type": "frequent_skip",
+            "target": gate,
+            "message": f"Gate `{gate}` was skipped {cnt} times (check optional binary installation).",
+        })
 
     # 2. Cross-project migrate_to_gk hotspots (>= 2 distinct projects)
     for key, projs in sorted(migrate_by_key.items()):

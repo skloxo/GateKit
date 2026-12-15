@@ -306,3 +306,38 @@ def test_digest_excludes_cascading_fail_fast_skips_from_frequent_skip():
     skip_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "frequent_skip"}
     assert skip_targets == {"ast_grep", "tbls"}
     assert dict(digest["top_skipped_gates"]) == {"ast_grep": 4, "tbls": 3}
+
+
+def test_digest_frequent_skip_auto_clears_per_shard_on_two_consecutive_runs():
+    rows = [
+        # 1. Recovered shard (out-of-order): 3 skips followed by 2 consecutive actual runs -> auto-cleared
+        {"ts": "2026-12-15T04:00:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"ast_grep": 0.4}},
+        {"ts": "2026-12-15T03:01:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["ast_grep"]},
+        {"ts": "2026-12-15T03:02:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["ast_grep"]},
+        {"ts": "2026-12-15T03:03:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["ast_grep"]},
+        {"ts": "2026-12-15T03:55:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"ast_grep": 0.5}},
+        # 2. Cross-shard isolation: win runs tbls 3x, but wsl skipped tbls 3x -> MUST still alert
+        {"ts": "2026-12-15T03:01:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["tbls"]},
+        {"ts": "2026-12-15T03:02:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["tbls"]},
+        {"ts": "2026-12-15T03:03:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["tbls"]},
+        {"ts": "2026-12-15T04:01:00+00:00", "_shard": "metrics_win", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"tbls": 0.2}},
+        {"ts": "2026-12-15T04:02:00+00:00", "_shard": "metrics_win", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"tbls": 0.2}},
+        # 3. Only 1 run after 3 skips -> not yet cleared
+        {"ts": "2026-12-15T03:01:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["knip"]},
+        {"ts": "2026-12-15T03:02:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["knip"]},
+        {"ts": "2026-12-15T03:03:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["knip"]},
+        {"ts": "2026-12-15T04:01:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"knip": 0.3}},
+        # 4. Relapse after recovery: 3 skips -> 2 runs -> 1 skip -> re-alerts
+        {"ts": "2026-12-15T03:01:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["vulture"]},
+        {"ts": "2026-12-15T03:02:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["vulture"]},
+        {"ts": "2026-12-15T03:03:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["vulture"]},
+        {"ts": "2026-12-15T03:10:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"vulture": 0.2}},
+        {"ts": "2026-12-15T03:11:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "gate_durations": {"vulture": 0.2}},
+        {"ts": "2026-12-15T03:12:00+00:00", "_shard": "metrics_wsl", "command": "verify", "project": "gk", "passed": True, "skipped_gates": ["vulture"]},
+    ]
+    digest = compute_digest(rows)
+    skip_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "frequent_skip"}
+    assert "ast_grep" not in skip_targets
+    assert skip_targets == {"tbls", "knip", "vulture"}
+    # Historical top_skipped_gates still retains ast_grep
+    assert dict(digest["top_skipped_gates"])["ast_grep"] == 3

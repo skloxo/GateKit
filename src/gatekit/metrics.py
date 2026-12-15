@@ -325,6 +325,7 @@ def load_metrics(
                 ts = _parse_ts(str(item.get("ts", "")))
                 if ts is None or ts < cutoff:
                     continue
+            item.setdefault("_shard", target.stem)
             records.append(item)
     return records
 
