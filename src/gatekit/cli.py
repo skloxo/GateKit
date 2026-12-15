@@ -200,6 +200,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_esc.add_argument("--token-env", default="GLITCHTIP_API_TOKEN", help="Env var holding Bearer API token")
     p_esc.add_argument("--from-file", default=None, help="Local JSON array or JSONL file of runtime issues")
     p_esc.add_argument("--ignore-pattern", action="append", default=[], help="Regex pattern to ignore non-code runtime noise (repeatable)")
+    p_esc.add_argument("--since-days", type=int, default=None, help="Ignore issues whose lastSeen timestamp is older than N days")
     p_esc.add_argument("--state-path", default=None, help="Override deduplication state JSON path")
     p_esc.add_argument("--metrics-path", default=None, help="Override metrics.jsonl path")
     p_esc.add_argument("--timeout", type=float, default=5.0, help="HTTP timeout in seconds (default: 5.0)")

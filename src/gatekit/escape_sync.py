@@ -8,11 +8,12 @@ import os
 import re
 import sys
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from .manifest import DEFAULT_MANIFEST_NAME
-from .metrics import record_feedback
+from .metrics import _parse_ts, record_feedback
 
 DEFAULT_ESCAPE_STATE_PATH = Path.home() / ".gemini" / "gatekit" / "escape_seen.json"
 
@@ -120,17 +121,26 @@ def sync_escaped_defects(
     state_path: Path | None = None,
     metrics_path: str | Path | None = None,
     ignore_patterns: list[str] | None = None,
+    since_days: int | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Deduplicate runtime issues and record unseen ones into GateKit telemetry as escaped defects."""
     st_path = state_path or DEFAULT_ESCAPE_STATE_PATH
     seen = _load_seen(st_path)
     compiled_ignores = [re.compile(p, re.IGNORECASE) for p in (ignore_patterns or []) if str(p).strip()]
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=int(since_days))) if since_days and int(since_days) > 0 else None
     recorded: list[dict[str, str]] = []
     skipped_seen = 0
     skipped_ignored = 0
+    skipped_stale = 0
 
     for item in issues:
+        if cutoff is not None:
+            raw_ts = str(item.get("lastSeen") or item.get("last_seen") or item.get("ts") or "").strip()
+            parsed_ts = _parse_ts(raw_ts) if raw_ts else None
+            if parsed_ts is not None and parsed_ts < cutoff:
+                skipped_stale += 1
+                continue
         title = str(item.get("title") or item.get("message") or "Unknown runtime error").strip()
         culprit = str(item.get("culprit") or item.get("location") or "").strip()
         haystack = f"{title} {culprit}"
@@ -167,6 +177,7 @@ def sync_escaped_defects(
         "new_recorded": len(recorded),
         "skipped_seen": skipped_seen,
         "skipped_ignored": skipped_ignored,
+        "skipped_stale": skipped_stale,
         "dry_run": dry_run,
         "items": recorded,
     }
@@ -192,6 +203,7 @@ def run_escape_sync_cli(args: Any) -> int:
         state_path=Path(args.state_path) if args.state_path else None,
         metrics_path=args.metrics_path,
         ignore_patterns=ignore_patterns,
+        since_days=getattr(args, "since_days", None),
         dry_run=bool(args.dry_run),
     )
     if args.json:
@@ -199,9 +211,10 @@ def run_escape_sync_cli(args: Any) -> int:
     else:
         tag = " (dry-run)" if res["dry_run"] else ""
         ign = f" ignored={res['skipped_ignored']}" if res["skipped_ignored"] else ""
+        stl = f" stale={res['skipped_stale']}" if res["skipped_stale"] else ""
         print(
             f">>> GateKit Escape-Sync [{res['project']}]{tag} "
-            f"fetched={res['fetched']} new={res['new_recorded']} seen={res['skipped_seen']}{ign}"
+            f"fetched={res['fetched']} new={res['new_recorded']} seen={res['skipped_seen']}{ign}{stl}"
         )
         for it in res["items"][:10]:
             print(f"  - [{it['category']}] {it['title']}")

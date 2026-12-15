@@ -6,13 +6,14 @@ import json
 import os
 import re
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from .builtin_gates import DEFAULT_SECRET_PATTERNS
 from .metrics import (
     _locked_append_handle,
+    _parse_ts,
     _percentile,
     extract_feedback_smoothness,
     is_escape_sync_feedback,
@@ -21,6 +22,8 @@ from .metrics import (
 )
 
 _RULE_TAG_RE = re.compile(r"^\[([A-Za-z0-9_.:-]+)\]")
+_BUILD_COMPILE_GATE_RE = re.compile(r"(?i)(?:^|[_-])(?:build|tsc|typecheck|compile|mypy|pyright)(?:$|[_-])")
+_ESCAPED_WINDOW_DAYS = 14
 _MAX_SNIPPET_CHARS = 500
 _DEFAULT_RING_LIMIT = 200
 _CASCADING_SKIP_REASONS = frozenset({"fail_fast_static_failed", "unsatisfied_dependencies"})
@@ -341,7 +344,13 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "target": proj,
                 "message": f"Project `{proj}` reported {total_fp} false positive(s) in feedback.",
             })
-        escaped_cats = [str(r.get("escaped")).strip() for r in ordered_fb if str(r.get("escaped") or "").strip()]
+        esc_cutoff = datetime.now(timezone.utc) - timedelta(days=_ESCAPED_WINDOW_DAYS)
+        escaped_cats = [
+            str(r.get("escaped")).strip()
+            for r in ordered_fb
+            if str(r.get("escaped") or "").strip()
+            and ((dt := _parse_ts(str(r.get("ts") or ""))) is None or dt >= esc_cutoff)
+        ]
         if escaped_cats:
             cats_str = ", ".join(sorted(set(escaped_cats))[:5])
             for_gatekit.append({
@@ -399,7 +408,12 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
             for item in profiles:
                 if item["p50_s"] > 0:
                     slowest_all.append({"project": proj, **item})
-                if item["runs"] >= 10 and item["fails"] == 0 and item["p50_s"] >= 15.0:
+                if (
+                    item["runs"] >= 10
+                    and item["fails"] == 0
+                    and item["p50_s"] >= 15.0
+                    and not _BUILD_COMPILE_GATE_RE.search(str(item["gate"]))
+                ):
                     for_projects.append({
                         "type": "zombie_gate",
                         "project": proj,

@@ -231,3 +231,35 @@ def test_escape_sync_does_not_distort_smoothness_in_digest_or_stats(tmp_path: Pa
     assert "low_smoothness" not in gk_types
     stats = compute_stats(rows, metrics_path=metrics_file)
     assert stats["overall"]["avg_smoothness"] is None
+
+
+def test_escape_sync_since_days_filters_stale_issues(tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.delenv("GATEKIT_DISABLE_METRICS", raising=False)
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    fresh_ts = datetime.now(timezone.utc).isoformat()
+    issues_file = tmp_path / "issues.json"
+    issues_file.write_text(
+        json.dumps([
+            {"id": "401", "title": "Old ModuleNotFoundError", "lastSeen": old_ts},
+            {"id": "402", "title": "Fresh TypeError", "lastSeen": fresh_ts},
+        ]),
+        encoding="utf-8",
+    )
+    rc = main([
+        "--no-auto-update",
+        "escape-sync",
+        "--project", "demo-app",
+        "--from-file", str(issues_file),
+        "--since-days", "7",
+        "--state-path", str(tmp_path / "seen.json"),
+        "--metrics-path", str(tmp_path / "metrics.jsonl"),
+        "--dry-run",
+        "--json",
+    ])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["skipped_stale"] == 1
+    assert out["new_recorded"] == 1
+    assert out["items"][0]["key"] == "demo-app:402"

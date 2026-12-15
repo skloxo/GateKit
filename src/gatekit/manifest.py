@@ -238,6 +238,7 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "wsl_ext4": dict(g["wsl_ext4"]) if isinstance(g.get("wsl_ext4"), dict) else None,
                 "timeout_s": float(g.get("timeout_s", 600.0)),
                 "optional": bool(g.get("optional", tier in ("e2e", "perf") or builtin == "mutation")),
+                "advisory_ignore": bool(g.get("advisory_ignore", False)),
             }
         )
 

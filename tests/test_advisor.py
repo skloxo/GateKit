@@ -101,3 +101,29 @@ def test_advise_upgrade_radar_flags_legacy_xdist_wsl_wrapper_ast_exclude_and_nar
     assert "gate:ast_grep" in by_target and "ratchet" in by_target["gate:ast_grep"].action
     assert "gate:ruff" in by_target and '"B"' in by_target["gate:ruff"].action
     assert "builtin:import_guard" in by_target
+
+
+def test_advise_respects_gate_advisory_ignore(tmp_path: Path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "dom"\nversion = "0.1.0"\n', encoding="utf-8")
+    manifest = {
+        "schema_version": 1,
+        "project": {"name": "dom", "stack": "pure_python", "version_file": "pyproject.toml", "version_field": "project.version"},
+        "domains": {"backend": ["src/**"]},
+        "gates": [
+            {"id": "secrets_guard", "tier": "static", "domains": ["*"], "builtin": "secrets_guard"},
+            {"id": "code_bloat", "tier": "static", "domains": ["backend"], "builtin": "code_bloat"},
+            {"id": "ast_grep", "tier": "static", "domains": ["backend"], "builtin": "ast_grep"},
+            {"id": "ruff", "tier": "static", "domains": ["backend"], "builtin": "ruff", "config": {"select": ["E9", "B"]}},
+            {"id": "import_guard", "tier": "static", "domains": ["backend"], "builtin": "import_guard"},
+            {
+                "id": "migration_composite",
+                "tier": "heavy",
+                "domains": ["backend"],
+                "cmd": ["python", "scripts/migration_dry_run.py"],
+                "advisory_ignore": True,
+            },
+        ],
+    }
+    (tmp_path / "gate_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    rep = analyze_project_governance(tmp_path)
+    assert not any(i.target == "gate:migration_composite" for i in rep.items)

@@ -341,3 +341,27 @@ def test_digest_frequent_skip_auto_clears_per_shard_on_two_consecutive_runs():
     assert skip_targets == {"tbls", "knip", "vulture"}
     # Historical top_skipped_gates still retains ast_grep
     assert dict(digest["top_skipped_gates"])["ast_grep"] == 3
+
+
+def test_digest_exempts_build_gates_from_zombie_and_windows_escaped_defects():
+    from datetime import datetime, timedelta, timezone
+
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat(timespec="seconds")
+    fresh_ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    rows = [
+        {"ts": old_ts, "command": "feedback", "project": "old_proj", "recall": 2, "fp": 0, "escaped": "runtime_500"},
+        {"ts": fresh_ts, "command": "feedback", "project": "fresh_proj", "recall": 2, "fp": 0, "escaped": "api_contract"},
+    ]
+    for i in range(12):
+        rows.append({
+            "ts": f"2026-12-15T01:{i:02d}:00+00:00",
+            "command": "verify",
+            "project": "p_build",
+            "passed": True,
+            "gate_durations": {"gate_5_frontend_build": 25.0, "tsc": 18.0, "slow_custom_lint": 20.0},
+        })
+    digest = compute_digest(rows)
+    esc_targets = {a["target"] for a in digest["for_gatekit"] if a["type"] == "escaped_defect"}
+    assert esc_targets == {"fresh_proj"}
+    zombie_gates = {a["gate"] for a in digest["for_projects"] if a["type"] == "zombie_gate"}
+    assert zombie_gates == {"slow_custom_lint"}

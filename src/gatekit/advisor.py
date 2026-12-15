@@ -148,6 +148,8 @@ def analyze_project_governance(
 
     # 1. Inspect existing gates for cleanup (redundant cmd / serial depends_on) & migrate_to_gk
     for g in gates:
+        if g.get("advisory_ignore"):
+            continue
         gid = str(g.get("id", ""))
         cmd_str = _cmd_to_str(g.get("cmd"))
         if cmd_str and not g.get("builtin"):
