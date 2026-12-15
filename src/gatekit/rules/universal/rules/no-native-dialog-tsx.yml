@@ -1,0 +1,8 @@
+id: no-native-dialog-tsx
+language: tsx
+severity: error
+message: Avoid raw window.alert()/window.confirm(); use a controlled UI dialog or toast component.
+rule:
+  any:
+    - pattern: window.alert($$$A)
+    - pattern: window.confirm($$$A)

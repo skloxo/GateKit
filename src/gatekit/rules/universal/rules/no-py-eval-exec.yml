@@ -1,0 +1,8 @@
+id: no-py-eval-exec
+language: python
+severity: error
+message: Avoid eval()/exec() in production code; use ast.literal_eval or explicit dispatch.
+rule:
+  any:
+    - pattern: eval($$$A)
+    - pattern: exec($$$A)

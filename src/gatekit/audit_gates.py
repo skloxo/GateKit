@@ -58,9 +58,11 @@ def run_ast_grep_gate(
 ) -> AuditGateResult:
     project_root = Path(project_root).resolve()
     explicit_cfg = config_file is not None
-    if preset == "anti_fake_ui" and not explicit_cfg:
-        cfg = Path(__file__).resolve().parent / "rules" / "anti_fake_ui" / "sgconfig.yml"
-        cfg_rel = str(cfg)
+    if preset and not explicit_cfg:
+        cfg = Path(__file__).resolve().parent / "rules" / str(preset) / "sgconfig.yml"
+        cfg_rel = f"preset:{preset}"
+        if not cfg.is_file():
+            return AuditGateResult("ast_grep", False, errors=1, summary=f"unknown preset: {preset}")
     else:
         cfg_rel = config_file or "sgconfig.yml"
         cfg = project_root / cfg_rel
@@ -117,7 +119,7 @@ def run_ast_grep_gate(
             errs.append(f"[{it.get('ruleId')}] {f}:{ln} -> {it.get('message')}")
         else:
             warns += 1
-    gate_name = "ast_grep:anti_fake_ui" if preset == "anti_fake_ui" else "ast_grep"
+    gate_name = f"ast_grep:{preset}" if preset else "ast_grep"
     return AuditGateResult(
         gate=gate_name,
         passed=len(errs) == 0,

@@ -24,6 +24,26 @@ def _find_ruff_cmd() -> list[str] | None:
     return None
 
 
+def _filter_changed_py_files(root: Path, scan_dirs: list[Path], *, base_ref: str | None = None) -> list[Path] | None:
+    """Return changed .py files within scan_dirs via 4-source union changeset, or None if git unavailable."""
+    from .diff_classifier import collect_changeset
+
+    cs = collect_changeset(root, base_ref=base_ref)
+    if cs.error:
+        return None
+    resolved_dirs = [d.resolve() for d in scan_dirs]
+    matched: list[Path] = []
+    for rel in cs.files:
+        if not rel.lower().endswith(".py"):
+            continue
+        cand = (root / rel).resolve()
+        if not cand.is_file():
+            continue
+        if any(cand == d or d in cand.parents for d in resolved_dirs):
+            matched.append(cand)
+    return matched
+
+
 def run_ruff_gate(
     project_root: Path,
     *,
@@ -31,6 +51,8 @@ def run_ruff_gate(
     select: list[str] | None = None,
     ignore: list[str] | None = None,
     config_file: str | None = None,
+    changed_only: bool = False,
+    base_ref: str | None = None,
     strict: bool = False,
 ) -> Any:
     """Run Ruff check (default: E9/F821/F401) and return AuditGateResult."""
@@ -65,13 +87,22 @@ def run_ruff_gate(
                 summary="no Python targets" if strict else "",
             )
 
+    scan_paths: list[Path] = scan_dirs
+    if changed_only:
+        changed_py = _filter_changed_py_files(root, scan_dirs, base_ref=base_ref)
+        if changed_py is not None:
+            if not changed_py:
+                dt = round(time.perf_counter() - t0, 3)
+                return AuditGateResult(gate="ruff", passed=True, duration_s=dt, summary="clean (0 changed .py)")
+            scan_paths = changed_py
+
     rules = list(select) if select else list(DEFAULT_RUFF_SELECT)
     cmd = [*cmd_base, "check", "--output-format", "json", "--select", ",".join(rules)]
     if ignore:
         cmd.extend(["--ignore", ",".join(ignore)])
     if config_file:
         cmd.extend(["--config", str(root / config_file)])
-    cmd.extend(str(d) for d in scan_dirs)
+    cmd.extend(str(d) for d in scan_paths)
 
     res = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     dt = round(time.perf_counter() - t0, 3)

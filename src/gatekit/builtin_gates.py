@@ -285,6 +285,8 @@ def resolve_builtin_gate(
             ctx.repo_root,
             targets=cfg.get("targets"),
             config_file=cfg.get("config_file"),
+            preset=cfg.get("preset"),
+            exclude=cfg.get("exclude"),
             strict=strict,
         )
 
@@ -363,6 +365,8 @@ def resolve_builtin_gate(
             select=cfg.get("select"),
             ignore=cfg.get("ignore"),
             config_file=cfg.get("config_file"),
+            changed_only=bool(cfg.get("changed_only", False)),
+            base_ref=cfg.get("base_ref"),
             strict=strict,
         )
 

@@ -1,0 +1,6 @@
+id: no-debugger-ts
+language: typescript
+severity: error
+message: Remove debugger statement before committing.
+rule:
+  pattern: debugger

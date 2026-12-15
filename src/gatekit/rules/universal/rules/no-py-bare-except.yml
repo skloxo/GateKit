@@ -1,0 +1,7 @@
+id: no-py-bare-except
+language: python
+severity: error
+message: Avoid bare `except:`; catch a specific exception type (e.g. `except Exception:`).
+rule:
+  kind: except_clause
+  regex: '^except\s*:'

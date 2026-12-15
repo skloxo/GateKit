@@ -51,6 +51,17 @@
       }
     },
     {
+      "id": "ast_grep",
+      "name": "Universal AST Guard (preset: universal)",
+      "tier": "static",
+      "domains": ["backend"],
+      "builtin": "ast_grep",
+      "config": {
+        "targets": ["src"],
+        "preset": "universal"
+      }
+    },
+    {
       "id": "deptry",
       "name": "Zero-Dependency Hygiene Guard (deptry)",
       "tier": "static",

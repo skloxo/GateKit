@@ -1,0 +1,6 @@
+id: no-py-naive-utcnow
+language: python
+severity: error
+message: Avoid deprecated naive datetime.utcnow(); use datetime.now(timezone.utc).
+rule:
+  pattern: datetime.utcnow()
