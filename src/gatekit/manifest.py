@@ -17,6 +17,7 @@ SUPPORTED_BUILTINS = frozenset(
         "code_bloat", "i18n_parity", "secrets_guard", "ast_grep", "shacl",
         "knip", "jscpd", "vulture", "api_contract", "tbls", "smoke_roundtrip",
         "ruff", "deptry", "schemathesis", "mutation", "version_ssot", "changelog_guard", "shared_registry",
+        "anti_fake_data",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {
@@ -213,6 +214,7 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
                 "isolated_pytest_cache": bool(g.get("isolated_pytest_cache", False)),
                 "isolated_hypothesis": bool(g.get("isolated_hypothesis", False)),
                 "auto_pytest_xdist": bool(g.get("auto_pytest_xdist", False)),
+                "wsl_ext4": dict(g["wsl_ext4"]) if isinstance(g.get("wsl_ext4"), dict) else None,
                 "timeout_s": float(g.get("timeout_s", 600.0)),
                 "optional": bool(g.get("optional", tier in ("e2e", "perf") or builtin == "mutation")),
             }

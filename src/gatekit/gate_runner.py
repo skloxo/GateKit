@@ -60,6 +60,7 @@ class GateSpec:
     isolated_pytest_cache: bool = False
     isolated_hypothesis: bool = False
     auto_pytest_xdist: bool = False
+    wsl_ext4: dict[str, Any] | None = None
     timeout_s: float = 600.0
 
     def __post_init__(self) -> None:
@@ -89,6 +90,7 @@ class GateSpec:
             isolated_pytest_cache=bool(raw.get("isolated_pytest_cache", False)),
             isolated_hypothesis=bool(raw.get("isolated_hypothesis", False)),
             auto_pytest_xdist=bool(raw.get("auto_pytest_xdist", False)),
+            wsl_ext4=dict(raw["wsl_ext4"]) if isinstance(raw.get("wsl_ext4"), dict) else None,
             timeout_s=float(raw.get("timeout_s", 600.0)),
         )
 
@@ -181,6 +183,13 @@ def _build_gate_runtime(
         has_n = "-n" in cmd_exec or any(a.startswith(("-n=", "--numprocesses")) for a in cmd_exec)
         if not has_n and importlib.util.find_spec("xdist") is not None:
             cmd_exec.extend(["-n", str(recommended_pytest_workers(parallel=True))])
+
+    if spec.wsl_ext4 and cmd_exec is not None and not is_wsl_cmd:
+        from .wsl_ext4_runner import build_wsl_ext4_command
+
+        wrapped = build_wsl_ext4_command(cmd_exec, repo_root=repo_root, gate_cwd=gate_cwd, wsl_ext4_cfg=spec.wsl_ext4)
+        if wrapped is not None:
+            cmd_exec = wrapped
 
     full_env = os.environ.copy()
     full_env.setdefault("PYTHONUTF8", "1")

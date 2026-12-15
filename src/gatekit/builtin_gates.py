@@ -456,4 +456,20 @@ def resolve_builtin_gate(
 
         return lambda ctx: run_shared_registry_builtin(ctx.repo_root, rules=cfg.get("rules"))
 
+    if builtin == "anti_fake_data":
+        from .anti_fake_data_gate import run_anti_fake_data_gate
+
+        return lambda ctx: run_anti_fake_data_gate(
+            ctx.repo_root,
+            scan_dirs=cfg.get("scan_dirs"),
+            extra_patterns=cfg.get("extra_patterns"),
+            exclude=cfg.get("exclude"),
+            check_demo_markers=bool(cfg.get("check_demo_markers", True)),
+            check_micro_fonts=bool(cfg.get("check_micro_fonts", False)),
+            check_seed_only_models=bool(cfg.get("check_seed_only_models", False)),
+            models_dir=cfg.get("models_dir"),
+            backend_dir=cfg.get("backend_dir"),
+            ignore_models=cfg.get("ignore_models"),
+        )
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")
