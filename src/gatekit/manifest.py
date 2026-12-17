@@ -280,6 +280,9 @@ def validate_manifest(data: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_DEFAULT_FORBID_ARRAY_SUFFIXES = ("_OPTIONS", "_SUB_EVENTS", "_ENUM", "_CATEGORIES")
+
+
 def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
     import re
 
@@ -291,11 +294,21 @@ def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
     for idx, entry in enumerate(raw):
         if not isinstance(entry, dict):
             raise ManifestError(f"shared_registry[{idx}] must be an object")
-        comp = entry.get("component")
+        canon = entry.get("canonical_file")
+        if canon is not None and (not isinstance(canon, str) or not canon.strip()):
+            raise ManifestError(f"shared_registry[{idx}].canonical_file must be a non-empty string")
+        comp = entry.get("component") or canon
         if not isinstance(comp, str) or not comp.strip():
             raise ManifestError(f"shared_registry[{idx}].component must be a non-empty string")
-        patterns = entry.get("forbid_patterns")
-        if not isinstance(patterns, list) or not patterns or not all(isinstance(p, str) and p for p in patterns):
+        patterns = list(entry.get("forbid_patterns") or [])
+        fca = entry.get("forbid_const_arrays")
+        if fca:
+            suffixes = list(_DEFAULT_FORBID_ARRAY_SUFFIXES) if fca is True else list(fca)
+            if not suffixes or not all(isinstance(s, str) and s.strip() for s in suffixes):
+                raise ManifestError(f"shared_registry[{idx}].forbid_const_arrays must be true or a non-empty list of suffixes")
+            joined = "|".join(re.escape(s.strip()) for s in suffixes)
+            patterns.append(rf"\bconst\s+[A-Z][A-Z0-9_]*(?:{joined})\s*(?::[^=]+)?=\s*\[")
+        if not patterns or not all(isinstance(p, str) and p for p in patterns):
             raise ManifestError(f"shared_registry[{idx}].forbid_patterns must be a non-empty list of regex strings")
         for p in patterns:
             try:
@@ -303,11 +316,15 @@ def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
             except re.error as exc:
                 raise ManifestError(f"shared_registry[{idx}].forbid_patterns invalid regex {p!r}: {exc}") from exc
         paths = entry.get("paths", ["**/*"])
-        exclude = entry.get("exclude", [])
+        exclude = list(entry.get("exclude", []))
         if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
             raise ManifestError(f"shared_registry[{idx}].paths must be a list of strings")
         if not isinstance(exclude, list) or not all(isinstance(e, str) for e in exclude):
             raise ManifestError(f"shared_registry[{idx}].exclude must be a list of strings")
+        if isinstance(canon, str) and canon.strip():
+            canon_norm = canon.strip().replace("\\", "/")
+            if canon_norm not in [e.replace("\\", "/") for e in exclude]:
+                exclude.append(canon_norm)
         raw_max = entry.get("max_count")
         max_count: int | None = None
         if raw_max is not None:
@@ -317,7 +334,7 @@ def _normalize_shared_registry(raw: Any) -> list[dict[str, Any]]:
         items.append({
             "id": str(entry.get("id") or Path(comp.strip()).stem),
             "component": comp.strip().replace("\\", "/"),
-            "forbid_patterns": list(patterns),
+            "forbid_patterns": patterns,
             "paths": list(paths),
             "exclude": [e.replace("\\", "/") for e in exclude],
             "message": str(entry.get("message") or f"Reuse shared component {comp.strip()}"),

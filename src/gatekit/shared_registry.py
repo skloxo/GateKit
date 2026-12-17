@@ -114,11 +114,11 @@ def run_shared_registry_builtin(
 ) -> Any:
     """Scheduler-ready entrypoint for `builtin: shared_registry` (loads manifest if rules omitted)."""
     from .audit_gates import AuditGateResult
-    from .manifest import DEFAULT_MANIFEST_NAME, load_manifest
+    from .manifest import DEFAULT_MANIFEST_NAME, _normalize_shared_registry, load_manifest
 
     manifest: dict[str, Any] | None
     if rules is not None:
-        manifest = {"shared_registry": rules}
+        manifest = {"shared_registry": _normalize_shared_registry(rules)}
     elif (repo_root / DEFAULT_MANIFEST_NAME).is_file():
         manifest = load_manifest(repo_root)
     else:

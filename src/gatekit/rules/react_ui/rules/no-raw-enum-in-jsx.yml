@@ -1,0 +1,16 @@
+id: no-raw-enum-in-jsx
+language: tsx
+severity: error
+message: Avoid rendering raw enum fields (.status/.role/.order_type/.state) directly in JSX; map through a label helper first.
+rule:
+  kind: jsx_expression
+  not:
+    inside:
+      kind: jsx_attribute
+  has:
+    kind: member_expression
+    any:
+      - pattern: $OBJ.status
+      - pattern: $OBJ.role
+      - pattern: $OBJ.order_type
+      - pattern: $OBJ.state

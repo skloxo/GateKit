@@ -1,0 +1,14 @@
+id: no-mixed-cn-en-parens
+language: tsx
+severity: error
+message: Avoid mixing Chinese and English parenthetical translations in user-facing JSX copy (e.g. '现场照片 (After Photo)').
+rule:
+  any:
+    - kind: jsx_text
+    - all:
+        - kind: string
+        - inside:
+            kind: jsx_attribute
+  regex: '\p{Han}+\s*\([A-Z][A-Za-z\s/-]{3,}\)'
+  not:
+    regex: '\((?:Mbps|Gbps|Kbps|Excel|JSON|HTML|HTTP|HTTPS|YAML|TOML|UUID|SQLite|PostgreSQL|MySQL|Redis|Docker|Linux|Windows|macOS|React|TypeScript|JavaScript|Python|OpenAPI|GraphQL|OAuth|LDAP|SAML|SMTP|IMAP|WebSocket|Base64|UTF-8)\)'
