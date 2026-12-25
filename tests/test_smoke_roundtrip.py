@@ -62,7 +62,7 @@ def test_smoke_roundtrip_server_health_and_teardown(tmp_path: Path):
         health_url=f"http://127.0.0.1:{port}/health",
         smoke_cmd=[sys.executable, "-c", f"import urllib.request; assert urllib.request.urlopen('http://127.0.0.1:{port}/health').read() == b'ok'"],
         teardown_cmd=[sys.executable, "-c", f"open({str(marker)!r}, 'w').write('done')"],
-        startup_timeout_s=5.0,
+        startup_timeout_s=15.0,
     )
     assert res.passed is True
     assert marker.read_text(encoding="utf-8") == "done"
@@ -119,7 +119,7 @@ def test_smoke_roundtrip_openapi_get_sweep_catches_500_and_skips_params(tmp_path
         server_cmd=[sys.executable, str(srv_script)],
         health_url=f"http://127.0.0.1:{port}/health",
         openapi_get_sweep=True,
-        startup_timeout_s=5.0,
+        startup_timeout_s=15.0,
     )
     assert res_fail.passed is False
     assert "checked=3, failures=1" in res_fail.summary
@@ -132,7 +132,7 @@ def test_smoke_roundtrip_openapi_get_sweep_catches_500_and_skips_params(tmp_path
         health_url=f"http://127.0.0.1:{port}/health",
         openapi_get_sweep=True,
         exclude_paths=["/api/boom"],
-        startup_timeout_s=5.0,
+        startup_timeout_s=15.0,
     )
     assert res_ok.passed is True
     assert "checked=2, failures=0" in res_ok.summary

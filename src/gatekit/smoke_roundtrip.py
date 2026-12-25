@@ -16,12 +16,21 @@ from typing import Any
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
+def _open_url(req_or_url: str | urllib.request.Request, timeout: float):
+    raw_url = req_or_url.full_url if isinstance(req_or_url, urllib.request.Request) else req_or_url
+    host = (urllib.parse.urlsplit(raw_url).hostname or "").lower()
+    if host in _LOCAL_HOSTS:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open(req_or_url, timeout=timeout)
+    return urllib.request.urlopen(req_or_url, timeout=timeout)
+
+
 def _wait_for_health(url: str, timeout_s: float = 15.0) -> tuple[bool, str]:
     deadline = time.monotonic() + max(0.5, timeout_s)
     last_err = "unreachable"
     while time.monotonic() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=1.5) as resp:
+            with _open_url(url, timeout=1.5) as resp:
                 if 200 <= resp.status < 400:
                     return True, ""
                 last_err = f"HTTP {resp.status}"
