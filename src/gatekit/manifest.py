@@ -19,6 +19,7 @@ SUPPORTED_BUILTINS = frozenset(
         "ruff", "deptry", "schemathesis", "mutation", "version_ssot", "changelog_guard", "shared_registry",
         "anti_fake_data", "alembic_dry_run", "import_guard", "arch_guard", "openapi_breaking",
         "orphan_script_guard", "orphan_table_guard",
+        "oxlint", "osv_scanner", "gitleaks", "lychee", "actionlint",
     }
 )
 BUILTIN_REQUIRED_CONFIG: dict[str, tuple[str, ...]] = {

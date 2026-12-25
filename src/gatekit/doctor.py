@@ -348,6 +348,29 @@ def run_doctor(
             detail="not installed (schemathesis gate will SKIP unless --strict)",
         ))
 
+    # 8f. Optional external single-binary adapters (oxlint / osv-scanner / gitleaks / lychee / actionlint)
+    for label, exe_name, env_var, ver_arg in (
+        ("oxlint", "oxlint", "OXLINT_BIN", "--version"),
+        ("osv-scanner", "osv-scanner", "OSV_SCANNER_BIN", "--version"),
+        ("gitleaks", "gitleaks", "GITLEAKS_BIN", "version"),
+        ("lychee", "lychee", "LYCHEE_BIN", "--version"),
+        ("actionlint", "actionlint", "ACTIONLINT_BIN", "--version"),
+    ):
+        ext_bin = find_tool_binary(exe_name, exe_name, env_var)
+        if ext_bin:
+            checks.append(DoctorCheck(
+                name=label,
+                status="ok",
+                detail=_probe_version([str(ext_bin), ver_arg]),
+                path=str(ext_bin),
+            ))
+        else:
+            checks.append(DoctorCheck(
+                name=label,
+                status="warn",
+                detail=f"not installed ({label} gate will SKIP unless --strict)",
+            ))
+
     # 9. Antigravity hook
     hook_file = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME / "hooks.json"
     if hook_file.is_file():

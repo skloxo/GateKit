@@ -358,4 +358,10 @@ def resolve_builtin_gate(
             allowlist=cfg.get("allowlist"), strict=strict,
         )
 
+    from .external_adapters import resolve_external_builtin
+
+    ext_runner = resolve_external_builtin(builtin, cfg, strict=strict)
+    if ext_runner is not None:
+        return ext_runner
+
     raise ValueError(f"Unknown builtin gate: {builtin!r}")
