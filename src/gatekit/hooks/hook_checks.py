@@ -176,17 +176,58 @@ def find_ruff() -> Path | None:
     return Path(found) if found else None
 
 
+def _parse_ruff_ignores_fallback(text: str, *, is_pyproject: bool) -> list[str]:
+    """Zero-dep fallback parser for Python 3.10 (no stdlib tomllib)."""
+    codes: list[str] = []
+    in_section = not is_pyproject
+    active_key = False
+    buf = ""
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip()
+            in_section = (sec in {"tool.ruff", "tool.ruff.lint"}) if is_pyproject else (sec in {"", "lint"})
+            active_key = False
+            buf = ""
+            continue
+        if not in_section:
+            continue
+        if not active_key:
+            m = re.match(r"^(?:ignore|extend-ignore)\s*=\s*(.*)$", line)
+            if m:
+                buf = m.group(1)
+                active_key = "]" not in buf
+        else:
+            buf += " " + line
+            active_key = "]" not in line
+        if not active_key and buf:
+            for item in re.findall(r'["\']([^"\']+)["\']', buf):
+                s = item.strip()
+                if s and s not in codes:
+                    codes.append(s)
+            buf = ""
+    return codes
+
+
 def project_ruff_ignores(cwd: Path, config_file: str | None = None) -> list[str]:
     try:
         import tomllib
-    except Exception:
-        return []
+    except ImportError:
+        tomllib = None  # type: ignore[assignment]
     files = [cwd / config_file] if config_file else [cwd / ".ruff.toml", cwd / "ruff.toml", cwd / "pyproject.toml"]
     for path in files:
         if not path.is_file():
             continue
+        raw_text = path.read_text(encoding="utf-8", errors="replace")
+        if tomllib is None:
+            vals = _parse_ruff_ignores_fallback(raw_text, is_pyproject=(path.name == "pyproject.toml"))
+            if vals:
+                return vals
+            continue
         try:
-            doc = tomllib.loads(path.read_text(encoding="utf-8", errors="replace"))
+            doc = tomllib.loads(raw_text)
         except Exception:
             continue
         sec = (doc.get("tool") or {}).get("ruff") if path.name == "pyproject.toml" else doc

@@ -44,18 +44,61 @@ def _filter_changed_py_files(root: Path, scan_dirs: list[Path], *, base_ref: str
     return matched
 
 
+def _parse_toml_ruff_ignores_fallback(text: str, *, is_pyproject: bool) -> list[str]:
+    """Zero-dep fallback parser for Python 3.10 (no stdlib tomllib)."""
+    import re
+
+    codes: list[str] = []
+    in_section = not is_pyproject
+    active_key = False
+    buf = ""
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            sec = line[1:-1].strip()
+            in_section = (sec in {"tool.ruff", "tool.ruff.lint"}) if is_pyproject else (sec in {"", "lint"})
+            active_key = False
+            buf = ""
+            continue
+        if not in_section:
+            continue
+        if not active_key:
+            m = re.match(r"^(?:ignore|extend-ignore)\s*=\s*(.*)$", line)
+            if m:
+                buf = m.group(1)
+                active_key = "]" not in buf
+        else:
+            buf += " " + line
+            active_key = "]" not in line
+        if not active_key and buf:
+            for item in re.findall(r'["\']([^"\']+)["\']', buf):
+                s = item.strip()
+                if s and s not in codes:
+                    codes.append(s)
+            buf = ""
+    return codes
+
+
 def _load_project_ruff_ignores(root: Path, config_file: str | None = None) -> list[str]:
     """Read ignore / extend-ignore codes from ruff.toml, .ruff.toml, or pyproject.toml."""
     try:
         import tomllib
-    except Exception:
-        return []
+    except ImportError:
+        tomllib = None  # type: ignore[assignment]
     candidates = [root / config_file] if config_file else [root / ".ruff.toml", root / "ruff.toml", root / "pyproject.toml"]
     for cand in candidates:
         if not cand.is_file():
             continue
+        raw_text = cand.read_text(encoding="utf-8", errors="replace")
+        if tomllib is None:
+            codes = _parse_toml_ruff_ignores_fallback(raw_text, is_pyproject=(cand.name == "pyproject.toml"))
+            if codes:
+                return codes
+            continue
         try:
-            data = tomllib.loads(cand.read_text(encoding="utf-8", errors="replace"))
+            data = tomllib.loads(raw_text)
         except Exception:
             continue
         if cand.name == "pyproject.toml":
