@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .diff_classifier import collect_changeset, discover_latest_tag
+from .diff_classifier import collect_changeset, discover_latest_tag, find_version_commit
 from .manifest import DEFAULT_MANIFEST_NAME, format_tag, load_manifest, read_local_version
 from .stamp import DEFAULT_SUMMARY_PATH
 
@@ -206,10 +206,19 @@ def drift_watch(
             )
 
         base_ref: str | None = None
+        missing_tag_name: str | None = None
         if live_ver:
             candidate_tag = format_tag(live_ver, tag_prefix)
             if _git_tag_exists(repo_path, candidate_tag):
                 base_ref = candidate_tag
+            else:
+                missing_tag_name = candidate_tag
+                base_ref = find_version_commit(
+                    repo_path,
+                    version_file,
+                    target_version=live_ver,
+                    version_field=version_field,
+                )
         if base_ref is None:
             base_ref = latest_tag
 
@@ -224,12 +233,23 @@ def drift_watch(
             notes.append(dirty_err)
         if health_err:
             notes.append(health_err)
+        if missing_tag_name:
+            notes.append(f"missing_tag={missing_tag_name}")
         if head_sha:
             notes.append(f"HEAD={head_sha}")
         if base_ref:
             notes.append(f"base={base_ref}")
 
         version_mismatch = bool(live_ver and local_ver and live_ver != local_ver)
+        synced_missing_tag = bool(
+            missing_tag_name
+            and live_ver
+            and local_ver
+            and live_ver == local_ver
+            and dirty_count == 0
+            and commits_ahead == 0
+            and unreleased_count == 0
+        )
         has_drift = bool(dirty_count > 0 or commits_ahead > 0 or version_mismatch or unreleased_count > 0)
 
         if health_err and not has_drift:
@@ -240,6 +260,8 @@ def drift_watch(
             status = "unreleased_changes"
         elif dirty_count > 0:
             status = "dirty"
+        elif synced_missing_tag:
+            status = "synced_missing_tag"
         elif not health_url:
             status = "local_only"
         else:

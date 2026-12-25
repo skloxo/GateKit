@@ -15,6 +15,7 @@ from .diff_classifier import (
     classify_repo,
     collect_changeset,
     discover_latest_tag,
+    find_version_commit,
     match_any_glob,
     normalize_rel_path,
 )
@@ -244,9 +245,22 @@ def verify_release_readiness(
     if live_tag and _git_tag_exists(root, live_tag):
         base_ref = live_tag
     else:
-        if live_tag:
-            warnings.append(f"live tag '{live_tag}' not found locally; falling back to latest tag")
-        base_ref = discover_latest_tag(root, tag_prefix=tag_prefix)
+        if live_tag and live_version:
+            ver_commit = find_version_commit(
+                root,
+                version_file,
+                target_version=live_version,
+                version_field=version_field,
+            )
+            if ver_commit:
+                warnings.append(
+                    f"live tag '{live_tag}' not found locally; falling back to version_file commit {ver_commit}"
+                )
+                base_ref = ver_commit
+            else:
+                warnings.append(f"live tag '{live_tag}' not found locally; falling back to latest tag")
+        if base_ref is None:
+            base_ref = discover_latest_tag(root, tag_prefix=tag_prefix)
 
     # 2. (a) Dirty tree check
     dirty_files, dirty_err = get_dirty_files(root, ignore_paths=(summary_path, DEFAULT_SUMMARY_PATH))

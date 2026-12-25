@@ -245,3 +245,59 @@ def test_doctor_accepts_windows_scripts_dir_on_path(tmp_path: Path, monkeypatch)
     rep = run_doctor(tmp_path)
     by_name = {c.name: c for c in rep.checks}
     assert by_name["gatekit-path"].status == "ok"
+
+
+def test_drift_watch_missing_tag_falls_back_to_version_commit(tmp_path: Path):
+    repo = _init_git_repo(tmp_path, version="v0.2.57", tag="v0.2.57")
+    with _HealthServer({"version": "v0.2.58"}) as srv:
+        manifest = _base_manifest(health_url=srv.url)
+        (repo / "gate_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (repo / "version.json").write_text(json.dumps({"version": "0.2.58"}), encoding="utf-8")
+        (repo / "backend" / "app" / "main.py").write_text("x = 2\n", encoding="utf-8")
+        (repo / "frontend" / "src" / "app.ts").write_text("export const a = 2;\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "release v0.2.58 without tag")
+
+        projects_file = tmp_path / "projects.json"
+        projects_file.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "workspace_root": str(tmp_path),
+                    "projects": [{"name": "demo", "path": "repo"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        rep = drift_watch(projects_file)
+        entry = rep.entries[0]
+        assert rep.any_drift is False
+        assert entry.has_drift is False
+        assert entry.status == "synced_missing_tag"
+        assert entry.commits_ahead == 0
+        assert "missing_tag=v0.2.58" in entry.note
+
+        # Subsequent backend-only commit should restore single-domain routing (not full)
+        (repo / "backend" / "app" / "main.py").write_text("x = 3\n", encoding="utf-8")
+        _git(repo, "add", "backend/app/main.py")
+        _git(repo, "commit", "-m", "fix backend only")
+
+        from gatekit.diff_classifier import classify_repo
+
+        cls = classify_repo(repo)
+        assert cls.mode == "backend"
+        assert cls.domains == ["backend"]
+        assert cls.base_ref != "v0.2.57"
+
+        rep_after = drift_watch(projects_file)
+        entry_after = rep_after.entries[0]
+        assert rep_after.any_drift is True
+        assert entry_after.status == "unreleased_changes"
+        assert entry_after.commits_ahead == 1
+
+        write_qa_stamp(repo, mode="backend", domains=["backend"], all_passed=True, version="v0.2.58")
+        rel_res = verify_release_readiness(repo)
+        assert rel_res.ok is True, rel_res.errors
+        assert rel_res.base_ref != "v0.2.57"
+        assert any("version_file commit" in w for w in rel_res.warnings)

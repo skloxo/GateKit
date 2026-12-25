@@ -13,7 +13,7 @@ from .git_utils import (
     normalize_rel_path,
     run_git as _run_git,
 )
-from .manifest import load_manifest
+from .manifest import load_manifest, normalize_version, parse_version_text
 
 
 def discover_latest_tag(repo_root: str | Path, tag_prefix: str = "v") -> str | None:
@@ -27,6 +27,43 @@ def discover_latest_tag(repo_root: str | Path, tag_prefix: str = "v") -> str | N
     if res.returncode == 0 and res.stdout.strip():
         return res.stdout.strip()
     return None
+
+
+def find_version_commit(
+    repo_root: str | Path,
+    version_file: str,
+    *,
+    target_version: str | None = None,
+    version_field: str = "version",
+    max_commits: int = 30,
+) -> str | None:
+    """Locate the latest commit SHA touching version_file (optionally matching target_version)."""
+    if not version_file:
+        return None
+    root = Path(repo_root).resolve()
+    rel_file = normalize_rel_path(version_file)
+    res = _run_git(root, ["log", f"-n{max_commits}", "--format=%h", "--", rel_file])
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    shas = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+    if not target_version:
+        return shas[0] if shas else None
+    want = normalize_version(target_version)
+    suffix = Path(rel_file).suffix
+    for sha in shas:
+        show = _run_git(root, ["show", f"{sha}:{rel_file}"])
+        if show.returncode != 0:
+            continue
+        parsed = parse_version_text(show.stdout, suffix, version_field=version_field)
+        if parsed and normalize_version(parsed) == want:
+            return sha
+    return None
+
+
+def _is_commit_strictly_newer(repo_root: Path, older_ref: str, newer_ref: str) -> bool:
+    """Return True if newer_ref has commits after older_ref."""
+    res = _run_git(repo_root, ["rev-list", "--count", f"{older_ref}..{newer_ref}"])
+    return res.returncode == 0 and res.stdout.strip().isdigit() and int(res.stdout.strip()) > 0
 
 
 @dataclass
@@ -320,10 +357,27 @@ def classify_repo(
     """Inspect a git repo's 4-source changeset and classify it against gate_manifest.json."""
     root = Path(repo_root).resolve()
     cfg = manifest if manifest is not None else load_manifest(root)
-    tag_prefix = cfg.get("project", {}).get("tag_prefix", "v")
+    proj = cfg.get("project", {})
+    tag_prefix = proj.get("tag_prefix", "v")
     docs_domain = cfg.get("release", {}).get("docs_only_deploy_allowlist_domain", "docs_only")
 
-    cs = collect_changeset(root, base_ref=base_ref, tag_prefix=tag_prefix)
+    resolved_base = base_ref
+    if resolved_base is None and not strict_release:
+        version_file = str(proj.get("version_file") or "")
+        version_field = str(proj.get("version_field") or "version")
+        if version_file:
+            latest_tag = discover_latest_tag(root, tag_prefix=tag_prefix)
+            ver_commit = find_version_commit(
+                root, version_file, version_field=version_field
+            )
+            if (
+                latest_tag
+                and ver_commit
+                and _is_commit_strictly_newer(root, latest_tag, ver_commit)
+            ):
+                resolved_base = ver_commit
+
+    cs = collect_changeset(root, base_ref=resolved_base, tag_prefix=tag_prefix)
     return classify_files(
         cs.files,
         cfg.get("domains", {}),
