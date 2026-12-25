@@ -283,15 +283,22 @@ def compute_digest(records: list[dict[str, Any]]) -> dict[str, Any]:
                     "project": proj,
                     "message": f"Heavy gate P50 is {p50:.1f}s (>60s){hint}; consider xdist/parallelism.",
                 })
-            if len(heavies) >= 6:
-                base_p50 = _percentile(heavies[:-5], 50)
-                rec_p50 = _percentile(heavies[-5:], 50)
-                if base_p50 >= 5.0 and rec_p50 > base_p50 * 1.5:
-                    for_projects.append({
-                        "type": "latency_regression",
-                        "project": proj,
-                        "message": f"Heavy gate P50 regressed {base_p50:.1f}s -> {rec_p50:.1f}s (>+50%).",
-                    })
+            # Compare latency regression per execution shard (host+os) to avoid WSL vs Windows false alerts
+            by_shard: dict[str, list[float]] = {}
+            for r in ordered:
+                if r.get("heavy_duration_s") is not None:
+                    by_shard.setdefault(str(r.get("_shard") or "default"), []).append(float(r["heavy_duration_s"]))
+            for shard_name, shard_heavies in sorted(by_shard.items()):
+                if len(shard_heavies) >= 6:
+                    base_p50 = _percentile(shard_heavies[:-5], 50)
+                    rec_p50 = _percentile(shard_heavies[-5:], 50)
+                    if base_p50 >= 5.0 and rec_p50 > base_p50 * 1.5:
+                        tag = f" ({shard_name})" if shard_name != "default" else ""
+                        for_projects.append({
+                            "type": "latency_regression",
+                            "project": proj,
+                            "message": f"Heavy gate P50 regressed {base_p50:.1f}s -> {rec_p50:.1f}s (>+50%){tag}.",
+                        })
 
     slowest_all.sort(key=lambda item: (-item["p50_s"], item["project"], item["gate"]))
     return {

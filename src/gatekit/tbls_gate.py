@@ -14,9 +14,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from .audit_gates import AuditGateResult, find_tool_binary
+if TYPE_CHECKING:
+    from .audit_gates import AuditGateResult
 
 _DETECTED_RE = re.compile(r"^\d+\s+detected$", re.IGNORECASE)
 
@@ -107,6 +108,8 @@ def run_tbls_gate(
     timeout_s: float = 60.0,
 ) -> AuditGateResult:
     """Run `tbls lint` against a SQLite snapshot, built schema DB, or DSN."""
+    from .audit_gates import AuditGateResult, find_tool_binary
+
     root = Path(project_root).resolve()
     tbls = find_tool_binary("tbls", "tbls", "TBLS_BIN")
     if tbls is None:

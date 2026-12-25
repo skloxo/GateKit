@@ -30,7 +30,7 @@ def _create_sample_db(db_path: Path, *, with_orphan: bool = True) -> None:
 
 
 def test_tbls_missing_binary_graceful_skip_and_strict_fail(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("gatekit.tbls_gate.find_tool_binary", lambda *a, **kw: None)
+    monkeypatch.setattr("gatekit.audit_gates.find_tool_binary", lambda *a, **kw: None)
     r_skip = run_tbls_gate(tmp_path, db_path="app.db", strict=False)
     assert r_skip.passed is True
     assert r_skip.skipped is True

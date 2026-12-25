@@ -365,3 +365,28 @@ def test_digest_exempts_build_gates_from_zombie_and_windows_escaped_defects():
     assert esc_targets == {"fresh_proj"}
     zombie_gates = {a["gate"] for a in digest["for_projects"] if a["type"] == "zombie_gate"}
     assert zombie_gates == {"slow_custom_lint"}
+
+
+def test_digest_latency_regression_isolated_per_shard():
+    rows = []
+    # WSL runs fast (~5.5s), Windows runs slower (~50s) -> cross-OS mixing MUST NOT trigger alert
+    for i in range(5):
+        rows.append({
+            "ts": f"2026-12-15T01:0{i}:00+00:00",
+            "_shard": "metrics_wsl",
+            "command": "verify",
+            "project": "gk",
+            "passed": True,
+            "heavy_duration_s": 5.5,
+        })
+    for i in range(5):
+        rows.append({
+            "ts": f"2026-12-15T02:0{i}:00+00:00",
+            "_shard": "metrics_win",
+            "command": "verify",
+            "project": "gk",
+            "passed": True,
+            "heavy_duration_s": 50.0,
+        })
+    digest = compute_digest(rows)
+    assert not any(a["type"] == "latency_regression" for a in digest["for_projects"])

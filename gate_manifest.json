@@ -92,7 +92,7 @@
         "engine": "python_ast",
         "targets": ["src/gatekit"],
         "check_circular": true,
-        "max_cycles": 1
+        "max_cycles": 0
       }
     },
     {
