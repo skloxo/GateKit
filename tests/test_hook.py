@@ -90,6 +90,7 @@ def test_hook_installer_symmetric_install_and_uninstall(tmp_path: Path, capsys):
     pre_handlers = hooks_cfg[f"{PLUGIN_NAME}-pre-invocation"]["PreInvocation"]
     assert isinstance(pre_handlers, list) and "matcher" not in pre_handlers[0] and pre_handlers[0]["type"] == "command"
     assert (plugin_dir / "scripts" / "ast_guard_hook.py").is_file()
+    assert (plugin_dir / "scripts" / "hook_checks.py").is_file()
     assert (plugin_dir / "rules" / "AGENTS.md").is_file()
     rules_txt = (plugin_dir / "rules" / "AGENTS.md").read_text(encoding="utf-8")
     assert "Mandatory Diff-Check" in rules_txt
@@ -264,3 +265,65 @@ def test_hook_ruff_inherits_pyproject_ignore_without_manifest_duplication(tmp_pa
     assert "--ignore" in seen[0]
     ign_idx = seen[0].index("--ignore")
     assert "B008" in seen[0][ign_idx + 1] and "E501" in seen[0][ign_idx + 1]
+
+
+def test_hook_changelog_guard_shift_left_for_changelog_and_version_json(tmp_path: Path):
+    from gatekit.hooks import ast_guard_hook
+
+    proj = tmp_path / "cl_repo"
+    proj.mkdir(parents=True)
+    (proj / "gate_manifest.json").write_text(
+        json.dumps({
+            "project": {"name": "cl-proj"},
+            "gates": [{
+                "id": "changelog_guard",
+                "builtin": "changelog_guard",
+                "config": {
+                    "changelog_path": "CHANGELOG.md",
+                    "require_title": True,
+                    "title_max_len": 20,
+                    "item_max_len": 30,
+                    "plain_language": True,
+                    "forbidden_terms": ["内部重构"],
+                    "extra_text_fields": [{"path": "version.json", "field": "summary", "max_len": 20}],
+                },
+            }],
+        }),
+        encoding="utf-8",
+    )
+
+    cl = proj / "CHANGELOG.md"
+    cl.write_text(
+        "## [1.0.0] - 2026-12-25 (这是一个明显超过二十个字限制的版本标题啊啊啊)\n"
+        "- 修复了 `foo.py` 中的内部重构问题\n",
+        encoding="utf-8",
+    )
+    conv_id = f"hook-911-{tmp_path.name}"
+    ast_guard_hook.handle_post_tool({
+        "conversationId": conv_id,
+        "toolCall": {"name": "edit_file", "arguments": {"Path": str(cl)}},
+    })
+    out = ast_guard_hook.handle_pre_invocation({"conversationId": conv_id})
+    msg = ((out.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage", "")
+    assert "changelog_guard" in msg
+    assert "CHANGELOG.md" in msg
+
+    ver_json = proj / "version.json"
+    ver_json.write_text(json.dumps({"version": "1.0.0", "summary": "包含内部重构说明"}), encoding="utf-8")
+    ast_guard_hook.handle_post_tool({
+        "conversationId": conv_id,
+        "toolCall": {"name": "write_file", "arguments": {"Path": str(ver_json)}},
+    })
+    out2 = ast_guard_hook.handle_pre_invocation({"conversationId": conv_id})
+    msg2 = ((out2.get("injectSteps") or [{}])[0].get("systemMessage") or {}).get("systemMessage", "")
+    assert "changelog_guard:forbidden_term" in msg2
+    assert "version.json:summary" in msg2
+
+    # Unrelated markdown/json files stay completely silent
+    readme = proj / "README.md"
+    readme.write_text("内部重构 `foo.py` long line " * 5 + "\n", encoding="utf-8")
+    ast_guard_hook.handle_post_tool({
+        "conversationId": conv_id,
+        "toolCall": {"name": "edit_file", "arguments": {"Path": str(readme)}},
+    })
+    assert ast_guard_hook.handle_pre_invocation({"conversationId": conv_id}) == {}

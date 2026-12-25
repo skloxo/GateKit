@@ -1,0 +1,14 @@
+id: no-raw-img
+language: tsx
+severity: error
+message: Avoid raw <img> elements directly in TSX; reuse the project's unified media/image component (lazy loading, fallback, compression).
+rule:
+  any:
+    - kind: jsx_self_closing_element
+      has:
+        field: name
+        regex: "^img$"
+    - kind: jsx_opening_element
+      has:
+        field: name
+        regex: "^img$"

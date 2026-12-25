@@ -22,6 +22,8 @@ def test_react_ui_ast_grep_preset_live_precision(tmp_path: Path):
             "    <div>",
             "      <span>{d.status}</span>",
             "      <span>{order.order_type}</span>",
+            "      <img src=\"/a.png\" alt=\"raw\" />",
+            "      <img src=\"/b.png\"></img>",
             "      <label>整改后现场照片 (After Photo)</label>",
             '      <input placeholder="工单状态 (Order Status)" />',
             "    </div>",
@@ -40,6 +42,7 @@ def test_react_ui_ast_grep_preset_live_precision(tmp_path: Path):
             "  return (",
             "    <div>",
             "      <Badge status={d.status} />",
+            "      <UnifiedImage src=\"/ok.webp\" alt=\"ok\" />",
             "      <span>{formatStatus(d.status)}</span>",
             "      <span>带宽上限 (Mbps)</span>",
             "      <span>导出报表 (Excel)</span>",
@@ -56,6 +59,7 @@ def test_react_ui_ast_grep_preset_live_precision(tmp_path: Path):
     joined = "\n".join(res.details)
     assert "no-raw-enum-in-jsx" in joined
     assert "no-mixed-cn-en-parens" in joined
+    assert "no-raw-img" in joined
     assert "BadPanel.tsx" in joined
     assert "GoodPanel.tsx" not in joined
 

@@ -35,6 +35,10 @@ def _source_hook_script() -> Path:
     return Path(__file__).resolve().parent / "hooks" / "ast_guard_hook.py"
 
 
+def _source_hook_checks_script() -> Path:
+    return Path(__file__).resolve().parent / "hooks" / "hook_checks.py"
+
+
 def _build_plugin_json() -> dict[str, Any]:
     return {
         "$schema": "https://antigravity.google/schemas/v1/plugin.json",
@@ -116,7 +120,9 @@ def install_antigravity_hook(
 
     py = Path(python_exe).resolve() if python_exe else Path(sys.executable).resolve()
     dst_script = scripts_dir / "ast_guard_hook.py"
+    dst_checks = scripts_dir / "hook_checks.py"
     shutil.copy2(_source_hook_script(), dst_script)
+    shutil.copy2(_source_hook_checks_script(), dst_checks)
 
     plugin_json_path = plugin_dir / "plugin.json"
     hooks_json_path = plugin_dir / "hooks.json"
@@ -186,7 +192,7 @@ def install_antigravity_hook(
         plugin_dir=str(plugin_dir),
         config_updated=config_updated,
         dry_run_passed=dry_ok,
-        files=["plugin.json", "hooks.json", "scripts/ast_guard_hook.py", "rules/AGENTS.md", "README.md"],
+        files=["plugin.json", "hooks.json", "scripts/ast_guard_hook.py", "scripts/hook_checks.py", "rules/AGENTS.md", "README.md"],
         message="installed and verified" if dry_ok else "installed but dry-run failed",
     )
 
