@@ -371,15 +371,38 @@ def run_doctor(
                 detail=f"not installed ({label} gate will SKIP unless --strict)",
             ))
 
-    # 9. Antigravity hook
-    hook_file = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME / "hooks.json"
+    # 9. Antigravity hook (verify installed scripts match current source to catch node drift)
+    hook_dir = Path.home() / ".gemini" / "config" / "plugins" / PLUGIN_NAME
+    hook_file = hook_dir / "hooks.json"
     if hook_file.is_file():
-        checks.append(DoctorCheck(
-            name="antigravity-hook",
-            status="ok",
-            detail="installed",
-            path=str(hook_file.parent),
-        ))
+        import hashlib
+
+        src_hooks = Path(__file__).resolve().parent / "hooks"
+        dst_scripts = hook_dir / "scripts"
+        drifted: list[str] = []
+        for fn in ("ast_guard_hook.py", "hook_checks.py"):
+            src_f = src_hooks / fn
+            dst_f = dst_scripts / fn
+            if not src_f.is_file():
+                continue
+            if not dst_f.is_file():
+                drifted.append(f"missing {fn}")
+            elif hashlib.sha256(src_f.read_bytes()).digest() != hashlib.sha256(dst_f.read_bytes()).digest():
+                drifted.append(f"outdated {fn}")
+        if drifted:
+            checks.append(DoctorCheck(
+                name="antigravity-hook",
+                status="warn",
+                detail=f"hook drift ({', '.join(drifted)}); run `gatekit hook install`",
+                path=str(hook_dir),
+            ))
+        else:
+            checks.append(DoctorCheck(
+                name="antigravity-hook",
+                status="ok",
+                detail="installed (in sync)",
+                path=str(hook_dir),
+            ))
     else:
         checks.append(DoctorCheck(
             name="antigravity-hook",

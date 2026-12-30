@@ -301,3 +301,21 @@ def test_drift_watch_missing_tag_falls_back_to_version_commit(tmp_path: Path):
         assert rel_res.ok is True, rel_res.errors
         assert rel_res.base_ref != "v0.2.57"
         assert any("version_file commit" in w for w in rel_res.warnings)
+
+
+def test_doctor_detects_antigravity_hook_drift(tmp_path: Path, monkeypatch):
+    from gatekit.hook_installer import PLUGIN_NAME
+
+    fake_home = tmp_path / "home"
+    plugin_dir = fake_home / ".gemini" / "config" / "plugins" / PLUGIN_NAME
+    scripts_dir = plugin_dir / "scripts"
+    scripts_dir.mkdir(parents=True)
+    (plugin_dir / "hooks.json").write_text("{}", encoding="utf-8")
+    (scripts_dir / "ast_guard_hook.py").write_text("# stale copy\n", encoding="utf-8")
+    monkeypatch.setattr("gatekit.doctor.Path.home", classmethod(lambda cls: fake_home))
+
+    rep = run_doctor(tmp_path)
+    hook_check = {c.name: c for c in rep.checks}["antigravity-hook"]
+    assert hook_check.status == "warn"
+    assert "outdated ast_guard_hook.py" in hook_check.detail
+    assert "missing hook_checks.py" in hook_check.detail
